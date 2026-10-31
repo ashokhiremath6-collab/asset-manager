@@ -14,3 +14,9 @@ Cloud document links are references only. Adding a link does not grant cloud-pro
 **Why:** The approved feature is linking large external documents, not connecting a cloud account or importing its files. Provider sharing permissions remain independent of workspace membership.
 
 **How to apply:** Authorize access through the property vault before opening a link, preserve the provider's own access controls, and do not add automatic downloads, permission changes or remote deletion without explicit approval.
+
+Google Drive is the approved normal home for property legal documents; the app should retain their links and property/seller metadata rather than full PDFs in the database.
+
+**Why:** The user approved this storage norm after learning that direct uploads were being stored in the app database, including large purchase deeds.
+
+**How to apply:** Use a family-office-controlled account and restricted folders. Preserve existing database copies until the corresponding Drive files have been verified; never make legal documents publicly accessible to simplify viewing.
