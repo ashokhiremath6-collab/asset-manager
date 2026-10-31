@@ -59,6 +59,18 @@ test("readings persist, unchanged reads keep the last difference, stale reads fa
       "rejected totals must not replace or create verified receipts");
     await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[1],
       reading(1100, "2026-10-21T10:04:00Z")), /not an active member/);
+    const nextDay = await saveDashboardValuationReading(tenantIds[0], userIds[0],
+      reading(1100, "2026-10-22T01:00:00Z"));
+    assert.equal(nextDay.dailyBridge.comparison!.previousTotal, 1100);
+    assert.equal(nextDay.dailyBridge.comparison!.delta, 0, "unchanged values still establish a new daily reading");
+    const movement = await saveDashboardValuationReading(tenantIds[0], userIds[0],
+      reading(1200, "2026-10-22T02:00:00Z", "2026-10-22"));
+    assert.equal(movement.dailyBridge.comparison!.previousTotal, 1100);
+    assert.equal(movement.dailyBridge.comparison!.currentTotal, 1200);
+    assert.equal(movement.dailyBridge.comparison!.delta, 100);
+    const sameDayPoll = await saveDashboardValuationReading(tenantIds[0], userIds[0],
+      reading(1200, "2026-10-22T03:00:00Z", "2026-10-22"));
+    assert.equal(sameDayPoll.dailyBridge.comparison!.previousTotal, 1100, "today's polls do not replace yesterday's baseline");
     const isolated = await saveDashboardValuationReading(tenantIds[1], userIds[1],
       { ...reading(500, "2026-10-21T10:05:00Z"), scope: `${tenantIds[1]}::owner::u0`,
         totalValue: 500, classes: { "Direct Equity": 500 }, positions: [] });

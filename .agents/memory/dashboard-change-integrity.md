@@ -3,6 +3,12 @@ name: Dashboard change integrity
 description: User requirements for explainable wealth changes and evidence boundaries.
 ---
 
+The daily Dashboard bridge must include every asset class in the selected family scope, including unchanged classes, and reconcile their changes to the headline difference. “Yesterday” means the previous IST calendar day, not the previous refresh.
+
+**Why:** The user explicitly requested yesterday-to-today changes for all asset classes, not just the total or the classes that moved.
+
+**How to apply:** Use exact same-scope saved readings. Disclose missing yesterday evidence rather than substituting another day, fabricating an opening balance, or calling recorded-value changes investment gains.
+
 The user considers unexplained Dashboard headline changes unacceptable. Correctness includes explaining changes, not merely making other screens match the latest number.
 
 **Why:** Statement classification duplicates and inconsistent valuation sources produced apparent wealth movements without recorded investment activity. The user explicitly requested corrective work after rejecting unexplained totals.

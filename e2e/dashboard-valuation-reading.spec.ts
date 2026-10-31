@@ -15,3 +15,22 @@ test("saved dashboard changes disclose exact readings, holding differences and u
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("daily bridge displays every class including unchanged values and fits mobile", async ({ page }) => {
+  await page.goto("/dashboard-valuation-reading-test.html");
+  const bridge = page.getByTestId("dashboard-daily-bridge");
+  await expect(bridge).toContainText("Yesterday to today");
+  await expect(bridge.getByRole("columnheader")).toHaveText(["Asset class", "Yesterday", "Today", "Change"]);
+  await expect(bridge.getByTestId("daily-bridge-total")).toContainText("2,100");
+  await expect(bridge.getByTestId("daily-bridge-class")).toHaveCount(2);
+  await expect(bridge.getByTestId("daily-bridge-class").filter({ hasText: "Real Estate" })).toContainText("₹0");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("daily bridge explicitly discloses missing yesterday evidence instead of a fabricated change", async ({ page }) => {
+  await page.goto("/dashboard-valuation-reading-test.html?missingDaily=1");
+  const bridge = page.getByTestId("dashboard-daily-bridge");
+  await expect(bridge.getByRole("status")).toContainText("Yesterday’s total and daily change are unavailable—not zero");
+  await expect(bridge.getByTestId("daily-bridge-total")).toHaveCount(0);
+});

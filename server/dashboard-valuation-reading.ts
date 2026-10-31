@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { auditLogs } from "@shared/schema";
 import {
-  compareDashboardReadings, dashboardReadingRegressionDetails, validateDashboardReading,
+  compareDashboardReadings, compareDailyDashboardReadings, dashboardDailyWindow, dashboardReadingRegressionDetails, validateDashboardReading,
   type DashboardValuationReading, type DashboardReadingPosition, type LastVerifiedDashboard, type DashboardEvidenceRegression,
 } from "@shared/dashboard-valuation-reading";
 import { withTenantDbContext } from "./tenantContext";
@@ -93,14 +93,24 @@ export async function saveDashboardValuationReading(
     if (regressions.length) {
       throw new DashboardConsistencyError("A valuation reverted to older evidence. The new dashboard total has not been accepted.", latest, regressions);
     }
-    const unchanged = latest && dashboardReadingSignature(latest) === dashboardReadingSignature(reading);
+    const window = dashboardDailyWindow(reading.calculatedAt);
+    const yesterdayRows = await tx.select({ reading: auditLogs.newValues }).from(auditLogs).where(and(
+      eq(auditLogs.tenantId, tenantId), eq(auditLogs.entityType, ENTITY),
+      eq(auditLogs.entityId, scopeId), eq(auditLogs.action, ACTION),
+      sql`(${auditLogs.newValues}->>'calculatedAt')::timestamptz >= ${window.from}::timestamptz`,
+      sql`(${auditLogs.newValues}->>'calculatedAt')::timestamptz < ${window.to}::timestamptz`,
+    )).orderBy(desc(sql`(${auditLogs.newValues}->>'calculatedAt')::timestamptz`), desc(auditLogs.id)).limit(1);
+    const dailyBridge = compareDailyDashboardReadings(reading,
+      (yesterdayRows[0]?.reading as DashboardValuationReading) || null);
+    const unchanged = latest && dashboardDailyWindow(latest.calculatedAt).closingDate === window.closingDate &&
+      dashboardReadingSignature(latest) === dashboardReadingSignature(reading);
     if (unchanged) {
       // Keep the last actual change visible across ordinary polls and restarts.
-      return compareDashboardReadings(latest, (previousRows[1]?.reading as DashboardValuationReading) || null);
+      return { ...compareDashboardReadings(latest, (previousRows[1]?.reading as DashboardValuationReading) || null), dailyBridge };
     }
     await tx.insert(auditLogs).values({
       tenantId, actorUserId: userId, action: ACTION, entityType: ENTITY, entityId: scopeId, newValues: reading,
     });
-    return compareDashboardReadings(reading, latest || null);
+    return { ...compareDashboardReadings(reading, latest || null), dailyBridge };
   });
 }

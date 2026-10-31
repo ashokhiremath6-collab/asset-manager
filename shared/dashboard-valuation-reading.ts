@@ -48,7 +48,14 @@ export type DashboardEvidenceRegression = {
   receivedFxDate: string | null;
 };
 
+export type DashboardDailyBridge = {
+  openingDate: string;
+  closingDate: string;
+  comparison: Omit<DashboardValuationComparison, "dailyBridge"> | null;
+};
+
 export type DashboardValuationComparison = {
+  dailyBridge?: DashboardDailyBridge;
   status: "baseline" | "compared" | "unavailable";
   saved: boolean;
   calculatedAt: string;
@@ -62,6 +69,30 @@ export type DashboardValuationComparison = {
     changes: DashboardReadingChange[];
   }[];
 };
+
+/** Calendar boundaries in IST, not a rolling 24-hour comparison. */
+export function dashboardDailyWindow(calculatedAt: string) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(calculatedAt));
+  const midnight = new Date(`${today}T00:00:00+05:30`);
+  const yesterday = new Date(midnight.getTime() - 86400000);
+  return {
+    openingDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
+      year: "numeric", month: "2-digit", day: "2-digit" }).format(yesterday),
+    closingDate: today, from: yesterday.toISOString(), to: midnight.toISOString(),
+  };
+}
+
+export function compareDailyDashboardReadings(
+  current: DashboardValuationReading, previous: DashboardValuationReading | null,
+): DashboardDailyBridge {
+  const window = dashboardDailyWindow(current.calculatedAt);
+  const matches = previous && previous.scope === current.scope && previous.version === current.version &&
+    new Date(previous.calculatedAt).getTime() >= Date.parse(window.from) &&
+    new Date(previous.calculatedAt).getTime() < Date.parse(window.to);
+  return { openingDate: window.openingDate, closingDate: window.closingDate,
+    comparison: matches ? compareDashboardReadings(current, previous) : null };
+}
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const matches = (a: number, b: number) => Math.abs(a - b) <= 0.02;

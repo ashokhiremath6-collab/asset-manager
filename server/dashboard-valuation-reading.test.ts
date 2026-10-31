@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  compareDashboardReadings, dashboardReadingRegressions, validateDashboardReading,
+  compareDashboardReadings, compareDailyDashboardReadings, dashboardDailyWindow, dashboardReadingRegressions, validateDashboardReading,
   type DashboardValuationReading, type DashboardReadingPosition,
 } from "@shared/dashboard-valuation-reading";
 import { dashboardReadingPosition } from "./dashboard-valuation-reading";
@@ -21,6 +21,40 @@ const reading = (positions = [position()], patch: Partial<DashboardValuationRead
     classes, positions, ...patch,
   };
 };
+
+test("daily bridge uses IST yesterday and includes changed and unchanged asset classes with an exact total", () => {
+  const names = ["Direct Equity", "PMS", "Mutual Funds", "Equity ETFs", "Debt Funds",
+    "Short Term Funds", "Fixed Income", "Private Equity", "Real Estate", "Insurance Investments",
+    "Private Investments", "Alternatives — Debentures", "Alternatives — Jewellery",
+    "Alternatives — Invits", "Alternatives — Commodity", "Alternatives — Other",
+    "Promoter Investments", "IIFL", "LRS", "Bank Cash"];
+  const before = names.map((assetClass, i) => position({ key: `class:${i}`, assetClass, valueInr: 1000 + i }));
+  const after = before.map((p, i) => ({ ...p, valueInr: p.valueInr + i - 5 }));
+  const previous = reading(before, { calculatedAt: "2026-10-30T18:29:59Z" });
+  const current = reading(after, { calculatedAt: "2026-10-30T18:30:01Z" });
+  const daily = compareDailyDashboardReadings(current, previous);
+  assert.equal(daily.openingDate, "2026-10-30");
+  assert.equal(daily.closingDate, "2026-10-31");
+  assert.equal(daily.comparison!.classes.length, names.length);
+  assert.equal(daily.comparison!.classes.find(c => c.assetClass === names[5])!.delta, 0);
+  assert.equal(daily.comparison!.classes.reduce((sum, c) => sum + c.delta, 0), daily.comparison!.delta);
+  assert.equal(daily.comparison!.currentTotal, current.totalValue);
+  assert.equal(daily.comparison!.previousTotal, previous.totalValue);
+});
+
+test("daily bridge does not substitute same-day, older, other-scope or incompatible readings for yesterday", () => {
+  const current = reading(undefined, { calculatedAt: "2026-11-01T12:00:00Z" });
+  for (const previous of [null,
+    reading(undefined, { calculatedAt: "2026-11-01T08:00:00Z" }),
+    reading(undefined, { calculatedAt: "2026-10-30T12:00:00Z" }),
+    reading(undefined, { calculatedAt: "2026-10-31T12:00:00Z", scope: "another-owner" }),
+    reading(undefined, { calculatedAt: "2026-10-31T12:00:00Z", version: 2 as 1 }),
+  ]) assert.equal(compareDailyDashboardReadings(current, previous).comparison, null);
+  assert.deepEqual(dashboardDailyWindow("2024-02-29T20:00:00Z"), {
+    openingDate: "2024-02-29", closingDate: "2024-03-01",
+    from: "2024-02-28T18:30:00.000Z", to: "2024-02-29T18:30:00.000Z",
+  });
+});
 
 test("approved closing-basis migration allows a prior verified close but not statement fallbacks", () => {
   const old = reading([position({ priceDate: "2026-10-22", fxDate: "2026-10-22" })]);

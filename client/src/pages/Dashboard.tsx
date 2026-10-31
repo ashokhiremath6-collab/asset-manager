@@ -9,6 +9,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { DashboardValuationChanges } from "@/components/DashboardValuationChanges";
+import { DashboardDailyBridge } from "@/components/DashboardDailyBridge";
 import { DashboardAllocationCharts } from "@/components/DashboardAllocationCharts";
 import { DashboardMarketCapChart } from "@/components/DashboardMarketCapChart";
 import { ValuationSourceLabel } from "@/components/PriceFreshness";
@@ -362,6 +363,7 @@ function DashboardContent() {
           </Button>
         </div>
       )}
+      <DashboardDailyBridge bridge={data.valuationReading?.dailyBridge} />
       <DashboardValuationChanges reading={data.valuationReading} />
       <PortfolioPeriodEstimate entityIds={entityIds ?? undefined} includeUnassigned={includeUnassigned} scopeLabel={label}
         currentDashboardValue={data.totalValue} />
