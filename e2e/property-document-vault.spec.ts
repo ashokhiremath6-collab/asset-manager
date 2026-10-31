@@ -30,6 +30,31 @@ test("both property views open the vault for that property", async ({ page }) =>
   await expect(page.getByTestId("document-step-type")).toBeVisible();
 });
 
+test("seller deletion stays behind the three-dot menu and requires confirmation", async ({ page }) => {
+  let deleteRequests = 0;
+  await page.route("**/api/real-estate/property-1/sellers/seller-1", async (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    deleteRequests++;
+    await route.fulfill({ status: 204 });
+  });
+  await page.getByTestId("button-property-documents-property-1").click();
+  await expect(page.getByTestId("delete-seller-seller-1")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /delete seller/i })).toHaveCount(0);
+  await expect(page.locator("button:has(svg.lucide-trash-2)")).toHaveCount(0);
+
+  const actions = page.getByRole("button", { name: "Actions for Original Owner", exact: true });
+  await actions.click();
+  await expect(page.getByRole("menuitem", { name: "Delete seller" })).toBeVisible();
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByTestId("delete-seller-seller-1").click();
+  expect(deleteRequests).toBe(0);
+
+  await actions.click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByTestId("delete-seller-seller-1").click();
+  await expect.poll(() => deleteRequests).toBe(1);
+});
+
 test("the wizard gates steps, keeps values when going back, and resets after closing", async ({ page }) => {
   await page.getByTestId("button-property-documents-property-1").click();
   const next = page.getByTestId("button-document-next");

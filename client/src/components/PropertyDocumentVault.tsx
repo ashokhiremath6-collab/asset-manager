@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, Check, Download, ExternalLink, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Check, Download, ExternalLink, FileText, FolderOpen, Pencil, Plus, Upload, UserRound } from "lucide-react";
 import type { RealEstateProperty, RealEstateSeller } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -190,7 +190,7 @@ function SellerPanel({
                         notes: seller.notes || "",
                       });
                     }}><Pencil className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteSeller(seller)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <DeleteActionMenu itemLabel="seller" triggerLabel={`Actions for ${seller.sellerName}`} triggerTestId={`seller-actions-${seller.id}`} menuItemTestId={`delete-seller-${seller.id}`} className="h-7 w-7" onDelete={() => deleteSeller(seller)} />
                   </div>
                 </div>
               </div>
