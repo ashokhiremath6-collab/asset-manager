@@ -1,5 +1,6 @@
 - [Alternative fund NAV boxes](alternative-fund-nav-boxes.md) — use labelled total NAV, not closing capital or per-unit NAV; preserve its explicit valuation date.
 - [Dedicated staff workstation](staff-workstation.md) — the designated Windows office computer is exclusively assigned, not shared.
+- [Financial change accountability](financial-change-accountability.md) — threat model includes malicious authorised staff; changes need attributable history and safe recovery.
 - [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
 - [PDF reading safeguards](pdf-reading.md) — encrypted PDFs can look corrupt; table dates need visual column order, not PDF drawing order.
 - [Workspace sharing / tenant model](workspace-sharing-model.md) — single shared tenant; new registrants get no membership (invite-only); analyst role = view+edit; share = add tenant_member.
