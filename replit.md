@@ -22,6 +22,11 @@ Equity Decision Desk is a professional equity portfolio management application d
 - When a statement arrives, preserve the actual contribution dates and initial capital. Reconcile repeated contribution evidence without counting the same payment twice.
 - Keep the investing entity, currency, sidebar filters and aggregation safeguards consistent. Missing values are unavailable, not zero; totals must disclose incomplete coverage.
 
+## Destructive actions — app-wide rule
+- Always place **Delete**, **Remove**, trash icons and equivalent destructive actions inside a **three-dot overflow menu**. Never display them as standalone buttons or icons.
+- This applies to every section, including rows, cards, dialogs, document vaults, attachments and seller/acquisition records.
+- Keep any existing confirmation and ownership/security checks. Moving an action into the menu must not bypass its safeguards.
+
 ## Working agreement for small changes
 - Own the stopping point. Before editing, identify the exact requested outcome and the minimum check that will confirm it. When the change and check are complete, report the result and stop automatically; the user should not need to monitor progress or ask you to stop.
 - Make the smallest change that answers the request. Do not expand it into related investigations, refactors, or new features without a concrete blocker or an explicit request.
