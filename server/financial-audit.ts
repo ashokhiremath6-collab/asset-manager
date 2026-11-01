@@ -1,0 +1,79 @@
+import type { Express } from "express";
+import { and, desc, eq, gte, lte, ilike, type SQL } from "drizzle-orm";
+import { auditLogs, holdingCorrections, users } from "@shared/schema";
+import { storage } from "./storage";
+import { resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
+import { correctionDelta, createAuditRecorder } from "./financial-audit-policy";
+
+/**
+ * Automatic server receipts supplement (not replace) the transactional
+ * before/after evidence already retained by holding corrections.
+ * Receipt persistence is asynchronous: it must not add approval steps or
+ * replay a financial write. This is not an atomic, database-wide change log.
+ */
+export const recordFinancialAuditRequest = createAuditRecorder({
+  memberships: userId => storage.getTenantsForUser(userId),
+  save: (userId, tenantId, resource, receipt) =>
+    withTenantDbContext(userId, tenantId, tx => tx.insert(auditLogs).values({
+        tenantId,
+        actorUserId: userId,
+        action: "SERVER_WRITE_RECEIPT",
+        entityType: resource,
+        entityId: receipt.recordId,
+        newValues: receipt,
+    }).then(() => undefined)),
+  failed: () => {
+    console.error("[financial-audit] Request receipt could not be saved; financial write was not replayed.");
+  },
+});
+
+export function registerFinancialAuditRoutes(app: Express) {
+  app.get("/api/financial-audit", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = (req.user as { id: string }).id;
+    const actor = typeof req.query.actor === "string" ? req.query.actor.trim().slice(0, 100) : "";
+    const from = typeof req.query.from === "string" ? req.query.from : "";
+    const to = typeof req.query.to === "string" ? req.query.to : "";
+    const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      !Number.isNaN(Date.parse(`${value}T00:00:00+05:30`)) &&
+      new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+    if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) {
+      res.status(400).json({ message: "Choose a valid date range." }); return;
+    }
+    const conditions = (table: typeof auditLogs | typeof holdingCorrections): SQL[] => [
+      eq(table.tenantId, tenantId),
+      ...(actor ? [ilike(users.username, `%${actor.replace(/[\\%_]/g, "\\$&")}%`)] : []),
+      ...(from ? [gte(table.createdAt, new Date(`${from}T00:00:00+05:30`))] : []),
+      ...(to ? [lte(table.createdAt, new Date(`${to}T23:59:59.999+05:30`))] : []),
+    ];
+    try {
+      const rows = await withTenantDbContext(userId, tenantId, async tx => {
+        const corrections = await tx.select({ change: holdingCorrections, actor: users.username })
+          .from(holdingCorrections).leftJoin(users, eq(users.id, holdingCorrections.actorUserId))
+          .where(and(...conditions(holdingCorrections)))
+          .orderBy(desc(holdingCorrections.createdAt), desc(holdingCorrections.id)).limit(201);
+        const receipts = await tx.select({ change: auditLogs, actor: users.username })
+          .from(auditLogs).leftJoin(users, eq(users.id, auditLogs.actorUserId))
+          .where(and(...conditions(auditLogs), eq(auditLogs.action, "SERVER_WRITE_RECEIPT")))
+          .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(201);
+        return [
+          ...corrections.map(({ change, actor }) => ({
+            id: `correction:${change.id}`, kind: "correction", actor: actor || change.actorUserId,
+            createdAt: change.createdAt, resource: change.holdingFamily, recordId: change.holdingId,
+            description: change.reason, version: change.version,
+            changes: correctionDelta(change.beforeValues, change.afterValues),
+          })),
+          ...receipts.map(({ change, actor }) => ({
+            id: `receipt:${change.id}`, kind: "receipt", actor: actor || change.actorUserId || "Unknown",
+            createdAt: change.createdAt, resource: change.entityType, recordId: change.entityId,
+            description: `${(change.newValues as any)?.method} ${(change.newValues as any)?.route}`,
+            changes: [],
+          })),
+        ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+      });
+      res.json({ rows: rows.slice(0, 200), hasMore: rows.length > 200 });
+    } catch {
+      res.status(503).json({ message: "Audit history is unavailable right now. Your entries have not been changed." });
+    }
+  });
+}

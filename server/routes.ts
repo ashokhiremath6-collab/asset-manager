@@ -330,6 +330,7 @@ import { retireMissingStockHistory } from "./stock-history-retirement";
 import { saveStockMerger, settleStockMergerFraction, undoStockMerger, stockMergerBook, previewStockDemerger, StockMergerError } from "./stock-mergers";
 import { reviewDemergerCost, correctDemergerCost } from "./stock-demerger-cost-corrections";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
+import { recordFinancialAuditRequest, registerFinancialAuditRoutes } from "./financial-audit";
 import {
   applyEffectiveLrsHistoryToTerminal,
   loadEffectiveLrsCurrentHolding,
@@ -3557,6 +3558,8 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   app.use("/api", investorApiBoundary);
+  app.use("/api", recordFinancialAuditRequest);
+  registerFinancialAuditRoutes(app);
   registerImportOwnerReview(app, {
     tenant: resolveActiveTenantId, role: checkTenantRole,
     owners: tenantId => storage.getEntities(undefined, tenantId),

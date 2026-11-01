@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { History, Filter, Search, Calendar, Activity, Clock } from "lucide-react";
+import { FinancialAuditHistory } from "@/components/FinancialAuditHistory";
 
 function formatRelativeTime(dateStr: string): string {
   const date = new Date(dateStr);
@@ -78,8 +79,9 @@ export default function AuditTrail() {
     <div className="space-y-6 animate-in fade-in duration-500" data-testid="page-audit-trail">
       <div>
         <h2 className="text-3xl font-bold tracking-tight" data-testid="text-audit-title">Audit Trail</h2>
-        <p className="text-muted-foreground">Track all actions and decisions</p>
+        <p className="text-muted-foreground">Review recorded changes and activity without interrupting data entry.</p>
       </div>
+      <FinancialAuditHistory />
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card data-testid="card-total-events">
