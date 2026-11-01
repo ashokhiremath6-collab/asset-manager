@@ -657,7 +657,7 @@ export async function applyContractNoteImport(tx: any, args: {
       sourceFormat: sourceMeta.sourceFormat ?? null,
       documentType: sourceMeta.documentType ?? null,
       documentConfidence: sourceMeta.documentConfidence ?? null,
-      sourceMetadata: sourceMeta.sourceMetadata ?? null,
+      sourceMetadata: { ...sourceMeta.sourceMetadata, importedByUserId: userId },
     }).returning();
     noteImportId = fp.id;
   } catch (e: any) {
@@ -928,7 +928,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       sourceFormat: sourceMeta.sourceFormat ?? null,
       documentType: sourceMeta.documentType ?? null,
       documentConfidence: sourceMeta.documentConfidence ?? null,
-      sourceMetadata: sourceMeta.sourceMetadata ?? null,
+      sourceMetadata: { ...sourceMeta.sourceMetadata, importedByUserId: userId },
     }).returning();
     noteImportId = fp.id;
   } catch (e: any) {

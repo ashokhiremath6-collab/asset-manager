@@ -14,3 +14,9 @@ The user selected immediate entry processing and then explicitly narrowed the re
 **Why:** The user said entries should happen seamlessly and there should be an audit trail only.
 
 **How to apply:** Preserve normal entry behaviour. Distinguish action receipts from transactional before/after evidence; separately saved receipts are not atomic recovery evidence.
+
+Historical activity must be read from durable domain evidence when available, not only newly introduced request receipts. Keep import time, trade date and subsequent holding-application time distinct; a known application actor does not establish an unknown original uploader.
+
+**Why:** Historical contract-note actions were absent from an audit feed that showed corrections and new receipts only.
+
+**How to apply:** Expose saved domain events without replaying writes or fabricating missing attribution.

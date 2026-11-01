@@ -31,6 +31,8 @@ export function FinancialAuditHistory() {
       <CardTitle>Financial change history</CardTitle>
       <p className="text-sm text-muted-foreground">
         Entries take effect immediately. No approval is required. Holding corrections show recorded before/after values;
+        contract notes show their saved import and holding-application events, including historical records.
+        The event timestamp is when the action occurred, not the note's trade date. Older imports may not identify the uploader.
         successful request receipts identify who used a save, import or other action, but do not prove which rows changed.
         Receipts are saved separately after the request and can be missing if saving the receipt fails.
         This is not a complete database recovery log. Earlier changes without saved evidence cannot be reconstructed.
@@ -57,13 +59,13 @@ export function FinancialAuditHistory() {
       {history.data && <>
         <p className="text-xs text-muted-foreground">
           {history.data.hasMore ? "Showing the latest 200 matching records. Narrow the date range or staff filter to see older history." :
-            `${history.data.rows.length} matching records.`} Times below are in India time. A correction and its request receipt are separate records, not two financial transactions.
+            `${history.data.rows.length} matching records.`} Times below are in India time. Evidence events and request receipts can describe the same operation; they are not additional financial transactions.
         </p>
         {!history.data.rows.length && <p>No recorded changes match these filters.</p>}
         <div className="space-y-2">
           {history.data.rows.map(row => <details key={row.id} className="rounded border p-3">
             <summary className="cursor-pointer text-sm">
-              <strong>{row.actor}</strong> · {new Date(row.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {row.resource} · {row.kind === "correction" ? "Recorded correction" : "Successful request"}
+              <strong>{row.actor}</strong> · {new Date(row.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {row.resource} · {row.kind === "correction" ? "Recorded correction" : row.kind === "contract_note" ? row.description : "Successful request"}
             </summary>
             <p className="mt-2 text-sm break-words">{row.description}</p>
             <p className="text-xs text-muted-foreground break-all">Record: {row.recordId || "Multiple or unspecified"}{row.version ? ` · Correction version ${row.version}` : ""}</p>
@@ -74,6 +76,7 @@ export function FinancialAuditHistory() {
               </tr>)}</tbody>
             </table></div>}
             {row.kind === "receipt" && <p className="text-xs text-muted-foreground mt-2">Request receipt only. No before/after values are available in this receipt.</p>}
+            {row.kind === "contract_note" && <p className="text-xs text-muted-foreground mt-2">Saved contract-note evidence. Import and application are separate actions; neither creates another trade here.</p>}
           </details>)}
         </div>
       </>}

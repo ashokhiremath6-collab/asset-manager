@@ -1,9 +1,10 @@
 import type { Express } from "express";
-import { and, desc, eq, gte, lte, ilike, type SQL } from "drizzle-orm";
-import { auditLogs, holdingCorrections, users } from "@shared/schema";
+import { and, desc, eq, gte, lte, ilike, isNotNull, sql, type SQL } from "drizzle-orm";
+import { auditLogs, holdingCorrections, contractNoteImports, users } from "@shared/schema";
 import { storage } from "./storage";
 import { resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { correctionDelta, createAuditRecorder } from "./financial-audit-policy";
+import { contractNoteAuditEvent } from "./contract-note-audit";
 
 /**
  * Automatic server receipts supplement (not replace) the transactional
@@ -40,11 +41,14 @@ export function registerFinancialAuditRoutes(app: Express) {
     if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) {
       res.status(400).json({ message: "Choose a valid date range." }); return;
     }
-    const conditions = (table: typeof auditLogs | typeof holdingCorrections): SQL[] => [
+    const conditions = (
+      table: typeof auditLogs | typeof holdingCorrections | typeof contractNoteImports,
+      dateColumn = table.createdAt as typeof auditLogs.createdAt | typeof contractNoteImports.holdingsAppliedAt,
+    ): SQL[] => [
       eq(table.tenantId, tenantId),
       ...(actor ? [ilike(users.username, `%${actor.replace(/[\\%_]/g, "\\$&")}%`)] : []),
-      ...(from ? [gte(table.createdAt, new Date(`${from}T00:00:00+05:30`))] : []),
-      ...(to ? [lte(table.createdAt, new Date(`${to}T23:59:59.999+05:30`))] : []),
+      ...(from ? [gte(dateColumn, new Date(`${from}T00:00:00+05:30`))] : []),
+      ...(to ? [lte(dateColumn, new Date(`${to}T23:59:59.999+05:30`))] : []),
     ];
     try {
       const rows = await withTenantDbContext(userId, tenantId, async tx => {
@@ -56,7 +60,30 @@ export function registerFinancialAuditRoutes(app: Express) {
           .from(auditLogs).leftJoin(users, eq(users.id, auditLogs.actorUserId))
           .where(and(...conditions(auditLogs), eq(auditLogs.action, "SERVER_WRITE_RECEIPT")))
           .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(201);
+        // Do not select source PDFs, raw parser metadata or full undo snapshots.
+        const noteFields = {
+          id: contractNoteImports.id, noteNumber: contractNoteImports.noteNumber,
+          tradeDate: contractNoteImports.tradeDate, createdAt: contractNoteImports.createdAt,
+          broker: contractNoteImports.broker, entityName: contractNoteImports.entityName,
+          tradesCount: contractNoteImports.tradesCount, entryMode: contractNoteImports.entryMode,
+          reversalOfImportId: contractNoteImports.reversalOfImportId,
+        };
+        const imports = await tx.select({ ...noteFields, actor: users.username })
+          .from(contractNoteImports)
+          .leftJoin(users, eq(users.id, sql<string>`${contractNoteImports.sourceMetadata}->>'importedByUserId'`))
+          .where(and(...conditions(contractNoteImports)))
+          .orderBy(desc(contractNoteImports.createdAt), desc(contractNoteImports.id)).limit(201);
+        const applications = await tx.select({
+          ...noteFields, appliedAt: contractNoteImports.holdingsAppliedAt, actor: users.username,
+        }).from(contractNoteImports)
+          .leftJoin(users, eq(users.id, contractNoteImports.holdingsAppliedBy))
+          .where(and(...conditions(contractNoteImports, contractNoteImports.holdingsAppliedAt),
+            isNotNull(contractNoteImports.holdingsAppliedAt)))
+          .orderBy(desc(contractNoteImports.holdingsAppliedAt), desc(contractNoteImports.id)).limit(201);
         return [
+          ...imports.map(note => contractNoteAuditEvent(note, "import", note.actor)),
+          ...applications.map(note => contractNoteAuditEvent(note, "application",
+            note.actor || "Application user not recorded", note.appliedAt)),
           ...corrections.map(({ change, actor }) => ({
             id: `correction:${change.id}`, kind: "correction", actor: actor || change.actorUserId,
             createdAt: change.createdAt, resource: change.holdingFamily, recordId: change.holdingId,
