@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { pmsHistoryNotices } from "@shared/pms-history-notices";
 import PmsCapitalReview from "@/components/PmsCapitalReview";
 import PmsPeriodReturns from "@/components/PmsPeriodReturns";
 import { useState, useMemo, useRef, useEffect } from "react";
@@ -525,8 +526,8 @@ export default function PMS() {
         <PmsXirrReview rows={globalBase.filter(p => !isPmsAwaitingFirstStatement(p))} exclusionNote={blendedXirr.exclusionNote} />
         {globalBase.filter(p => p.calculationWarnings?.length || p.unavailableReason).map(p => (
           <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm">
-            <span>{p.name} · {p.entityName || "Unassigned"} — {p.calculationWarnings?.length ? "Minor discrepancy; calculation continues." : "Calculation needs review."}</span>
-            <Link className="underline" href={`/pms/${p.id}#resolve-discrepancy`}>Review and correct discrepancy</Link>
+            <span>{p.name} · {p.entityName || "Unassigned"} — {pmsHistoryNotices(p.calculationWarnings, p.unavailableReason).needsReview ? "History needs review." : "Contributions matched — no action needed."}</span>
+            <Link className="underline" href={`/pms/${p.id}#resolve-discrepancy`}>{pmsHistoryNotices(p.calculationWarnings, p.unavailableReason).needsReview ? "Review history" : "View matching details"}</Link>
           </div>
         ))}
       </>}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import { reviewPmsXirr, type PmsReviewRow } from "@shared/pms-xirr-review";
+import { pmsHistoryNotices } from "@shared/pms-history-notices";
 
 const money = (value: number, currency: string) => `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -26,7 +27,7 @@ export function PmsXirrReview({ rows, exclusionNote }: { rows: PmsReviewRow[]; e
       {review.positions.map(p => <div key={p.id} className="rounded border p-3 space-y-2">
         <div className="flex flex-wrap justify-between gap-2"><strong>{p.name} · {p.entityName || "Unassigned"}</strong><Link className="underline" href={`/pms/${p.id}`}>Review portfolio</Link></div>
         {p.gaps.length ? <ul className="list-disc pl-5 text-amber-700">{p.gaps.map(g => <li key={g}>{g}</li>)}</ul> : <p>Ready at this date in {p.evidence?.calculationCurrency}.</p>}
-        {(p.gaps.length > 0 || !!p.evidence?.calculationWarnings?.length) && <Link className="inline-block text-sm underline" href={`/pms/${p.id}#resolve-discrepancy`}>Review and correct discrepancy</Link>}
+        {(p.gaps.length > 0 || !!p.evidence?.calculationWarnings?.length) && <Link className="inline-block text-sm underline" href={`/pms/${p.id}#resolve-discrepancy`}>{p.gaps.length > 0 || pmsHistoryNotices(p.evidence?.calculationWarnings).needsReview ? "Review history" : "View matching details — no action needed"}</Link>}
         <p className="text-muted-foreground">Calculation valuation dates: {p.xirrReview?.map(e => e.date).join(", ") || "none"}</p>
         {p.evidence && <>
           {p.evidence.calculationWarnings?.map(warning => <p key={warning} role="note" className="text-amber-700">{warning}</p>)}
