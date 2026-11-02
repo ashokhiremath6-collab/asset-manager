@@ -65,12 +65,9 @@ export function inspectPmsContinuity(
     if ((base === 0 && end.value > 0) || (base > 0 && Math.abs(change) / base > threshold)) {
       issues.push({ code: "UNUSUAL_VALUE_CHANGE", message: `From ${start.date} to ${end.date}, value changes from ${money(start.value, candidate.currency)} to ${money(end.value, candidate.currency)}, with recorded net contributions of ${money(netCapital, candidate.currency)}. The remaining movement is ${money(change, candidate.currency)}${base > 0 ? ` (${(change / base * 100).toFixed(1)}%)` : ""}. Check the units, valuation columns and missing cash movements. This is a review warning, not a calculated return.` });
     }
-    if (start.sinceInception != null && end.sinceInception != null && Math.abs(end.sinceInception - start.sinceInception) >= 10) {
-      issues.push({ code: "REPORTED_RETURN_CHANGE", message: `The reported since-inception figure changes from ${start.sinceInception}% to ${end.sinceInception}% between ${start.date} and ${end.date}. Check that the return method and period are comparable.` });
-    }
-    if (start.statedXirr != null && end.statedXirr != null && Math.abs(end.statedXirr - start.statedXirr) >= 10) {
-      issues.push({ code: "STATED_XIRR_CHANGE", message: `The statement's reported annualised figure changes from ${start.statedXirr}% to ${end.statedXirr}% between ${start.date} and ${end.date}. Verify the percentage units, method and measurement period.` });
-    }
+    // Returns naturally change between dated reports. A percentage-point change
+    // alone is not evidence of incorrect data and must not interrupt saving.
+    // Same-date revisions and value/cash-flow checks remain independently checked.
   }
   if (before) interval({ ...before, currency: candidate.currency }, candidate);
   if (after) interval(candidate, { ...after, currency: candidate.currency });

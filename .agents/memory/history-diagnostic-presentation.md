@@ -9,6 +9,12 @@ Historical reconciliation diagnostics should not appear as a long, attention-dem
 
 **How to apply:** Preserve unavailable return states and underlying audit evidence. Do not claim that all diagnostics are harmless, synthesize missing purchases, or mark history reconciled merely to remove warnings. Keep actual failed saves and actionable validation errors visible.
 
+Changes in reported returns between different statement dates must not by themselves trigger a confirmation or block saving.
+
+**Why:** The user rejected routine statement updates being interrupted merely because a reported return changed. A percentage-point difference alone does not establish an error or comparable measurement periods.
+
+**How to apply:** Retain the source percentages as evidence. Reserve review for concrete inconsistencies; do not reintroduce arbitrary return-change thresholds as save hurdles.
+
 Do not restore the Direct Stocks portfolio XIRR reconciliation-warning list or its review-count prompt.
 
 **Why:** On 2026-10-01 the user explicitly closed this reconciliation review and requested removal of these warnings because repeatedly reopening them was not helping the app.
