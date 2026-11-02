@@ -15,6 +15,12 @@ Changes in reported returns between different statement dates must not by themse
 
 **How to apply:** Retain the source percentages as evidence. Reserve review for concrete inconsistencies; do not reintroduce arbitrary return-change thresholds as save hurdles.
 
+For PMS statements, presume the fund manager uses the same calculation method. When a genuine reviewable issue remains, offer “I have checked and accept the calculation” rather than requiring users to reproduce the manager’s calculation.
+
+**Why:** The user explicitly requested a practical acceptance path instead of repeated methodology warnings.
+
+**How to apply:** Bind acceptance to the displayed evidence and retain it in audit history. Preserve hard validation, ownership and stale-review protections; accepting a report does not invent missing history.
+
 Do not restore the Direct Stocks portfolio XIRR reconciliation-warning list or its review-count prompt.
 
 **Why:** On 2026-10-01 the user explicitly closed this reconciliation review and requested removal of these warnings because repeatedly reopening them was not helping the app.

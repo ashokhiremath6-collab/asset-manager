@@ -111,30 +111,28 @@ for (const kind of ["account_performance", "holdings"]) {
     expect(savedBody).toContain("signed-review-fixture");
     expect(savedBody).not.toContain('name="invested"\r\n\r\n12516834');
     if (kind === "holdings") {
-      page.once("dialog", async warning => {
-        expect(warning.message()).toContain("valuation changed unusually");
-        await warning.dismiss();
-      });
       await dialog.getByTestId("button-save-stmt-import").click();
+      const review = page.getByRole("alertdialog");
+      await expect(review).toContainText("valuation changed unusually");
+      await review.getByRole("button", { name: "Go back and check" }).click();
       await expect.poll(() => attempts).toBe(2);
       await expect(dialog.getByTestId("button-save-stmt-import")).toBeEnabled();
       await expect(dialog).toBeVisible();
       expect(savedBody).not.toContain("continuityToken");
     }
     page.on("dialog", async warning => {
-      if (warning.type() === "confirm") {
-        expect(warning.message()).toContain("valuation changed unusually");
-        await warning.accept();
-      } else {
-        expect(warning.message()).toContain("explanation");
-        await warning.accept("Verified against the original manager statement.");
-      }
+      await warning.dismiss();
+      throw new Error("Statement acceptance must use the in-app review, not a browser popup.");
     });
     await dialog.getByTestId("button-save-stmt-import").click();
+    const review = page.getByRole("alertdialog");
+    await expect(review).toContainText("presume the fund manager uses the same calculation method");
+    await expect(review).toContainText("valuation changed unusually");
+    await review.getByRole("button", { name: "I have checked and accept the calculation", exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(savedBody).toContain("continuity-fixture");
+    expect(savedBody).toContain("I have checked and accept the calculation");
     expect(savedBody).toContain('"date":"2018-05-31"');
     expect(savedBody).toContain("250000.75");
-    expect(savedBody).toContain("Verified against the original manager statement.");
   });
 }

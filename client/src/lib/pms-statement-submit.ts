@@ -1,3 +1,5 @@
+import { acceptPmsStatement } from "@/components/PmsStatementAcceptance";
+
 /** Shared by all PMS upload screens; cancellations retain their existing draft. */
 export async function submitReviewedPmsStatement(url: string, form: FormData) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -8,12 +10,11 @@ export async function submitReviewedPmsStatement(url: string, form: FormData) {
       throw new Error(result.message || "Failed to save statement");
     }
     if (attempt === 2) break;
-    const warnings = result.issues.map((issue: { message: string }, i: number) => `${i + 1}. ${issue.message}`).join("\n\n");
-    if (!window.confirm(`Review report discrepancies:\n\n${warnings}\n\nConfirm and save these figures? By confirming, you acknowledge the listed discrepancies. The report, original figures and your confirmation will be retained in the audit history. These warnings will be marked as reviewed, not erased.`)) {
+    if (!await acceptPmsStatement(result.issues)) {
       throw new Error("Statement not saved. Review or correct the figures; your draft is still available.");
     }
     form.set("continuityToken", result.token);
-    form.set("continuityReason", "User explicitly confirmed the displayed report figures and acknowledged all listed discrepancies.");
+    form.set("continuityReason", "I have checked and accept the calculation. User accepted the displayed statement figures and all listed review items against the original statement.");
   }
   throw new Error("The statement history changed during review. Reopen the review and try again; nothing was saved by this request.");
 }
