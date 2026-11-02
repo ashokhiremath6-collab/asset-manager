@@ -22554,6 +22554,21 @@ Respond with ONLY valid JSON:
     res.json(await loadRealEstateXirr((req.user as any).id, tenantId, corrected));
   });
 
+  app.get("/api/real-estate/document-counts", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const { propertyDocumentCounts } = await import("./property-document-counts");
+      const counts = await withBankCashTenantDbContext(getUserId(req), tenantId, async tx => {
+        await ensurePropertyDocumentAccess(tx);
+        return propertyDocumentCounts(tx, tenantId);
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(counts);
+    } catch {
+      res.status(503).json({ message: "Document counts are temporarily unavailable. You can still open the property vault." });
+    }
+  });
+
   app.get("/api/real-estate/history", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const from = String(req.query.from || ""), to = String(req.query.to || "");

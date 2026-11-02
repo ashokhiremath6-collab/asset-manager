@@ -15,6 +15,7 @@ import { type PropertyVaultDocument } from "@shared/property-cloud-link";
 import { PROPERTY_DOCUMENT_MAX_BYTES, PROPERTY_DOCUMENT_MAX_MB, PROPERTY_DOCUMENT_SIZE_ERROR } from "@shared/property-document-limits";
 import { PropertyCloudDocumentForm } from "./PropertyCloudDocumentForm";
 import { DeleteActionMenu } from "./ActionsMenu";
+import { propertyDocumentCountsKey, propertyDocumentsLabel } from "@/hooks/usePropertyDocumentCounts";
 
 const categories = [
   ["PURCHASE_DEED", "Purchase Deed"],
@@ -37,11 +38,13 @@ export function PropertyDocumentVault({
   open: controlledOpen,
   onOpenChange,
   hideTrigger = false,
+  documentCount,
 }: {
   property: RealEstateProperty;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideTrigger?: boolean;
+  documentCount?: number;
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -57,7 +60,10 @@ export function PropertyDocumentVault({
     enabled: open,
     queryFn: async () => apiError(await fetch(`/api/real-estate/${property.id}/vault`), "Could not load the vault").then((r) => r.json()),
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey });
+  const refresh = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey }),
+    queryClient.invalidateQueries({ queryKey: propertyDocumentCountsKey }),
+  ]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -65,7 +71,7 @@ export function PropertyDocumentVault({
         <DialogTrigger asChild>
           <Button variant="outline" size="sm" className="h-8" data-testid={`button-property-documents-${property.id}`}>
             <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
-            Documents
+            {propertyDocumentsLabel(documentCount)}
           </Button>
         </DialogTrigger>
       )}

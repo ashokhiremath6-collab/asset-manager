@@ -18,6 +18,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { Home, Plus, Edit2, Loader2, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
+import { usePropertyDocumentCounts, propertyDocumentsLabel } from "@/hooks/usePropertyDocumentCounts";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { RealEstateHistoryPanel } from "@/components/RealEstateHistoryPanel";
 import type { RealEstateProperty } from "@shared/schema";
@@ -50,6 +51,8 @@ export default function RealEstate() {
   const [showAdd, setShowAdd] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [vaultProperty, setVaultProperty] = useState<RealEstateProperty | null>(null);
+  const { data: documentCounts } = usePropertyDocumentCounts();
+  const documentCount = (id: string) => documentCounts ? (documentCounts[id] ?? 0) : undefined;
 
   const { data: allProperties = [], isLoading } = useQuery<PropertyWithPerformance[]>({
     queryKey: ["/api/real-estate"],
@@ -111,7 +114,7 @@ export default function RealEstate() {
         calculationStatus: "incomplete",
         unavailableReason: "A valid purchase date, purchase value and current property value are required for XIRR.",
       },
-      rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
+      rowActions: [{ label: propertyDocumentsLabel(documentCount(p.id)), onClick: () => setVaultProperty(p) }],
     };
   });
   const groupXirr = Object.fromEntries([...new Set(chevronRows.map(row => row.groupId))].map(groupId => {
@@ -313,7 +316,7 @@ export default function RealEstate() {
                         </div>
                       </div>
                       <div className="flex gap-1 justify-end">
-                        <PropertyDocumentVault property={property} />
+                        <PropertyDocumentVault property={property} documentCount={documentCount(property.id)} />
                         <span className="text-[11px] text-muted-foreground">Use source correction</span>
                       </div>
                     </div>

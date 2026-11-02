@@ -5,6 +5,7 @@ import { db } from "./db";
 import { storage } from "./storage";
 import { withBankCashTenantDbContext } from "./tenantContext";
 import { ensurePropertyDocumentAccess } from "./document-readiness";
+import { propertyDocumentCounts } from "./property-document-counts";
 import {
   realEstateDocuments,
   realEstateProperties,
@@ -78,6 +79,10 @@ test("one property stores multiple sellers and multiple documents in one categor
     };
   });
   assert.equal(result.sellers.length, 2);
+  const counts = await withBankCashTenantDbContext(userId, tenantId, tx => propertyDocumentCounts(tx, tenantId));
+  assert.equal(counts[propertyId], result.documents.length);
+  assert.deepEqual(await withBankCashTenantDbContext(otherUserId, otherTenantId,
+    tx => propertyDocumentCounts(tx, otherTenantId)), {});
   assert.equal(result.documents.length, 2);
   assert.ok(result.documents.every((document) => document.category === "PURCHASE_DEED"));
   assert.ok(result.documents.every((document) => document.sellerId === sellerId));
