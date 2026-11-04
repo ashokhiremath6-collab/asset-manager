@@ -3,6 +3,12 @@ name: Import name variations
 description: User-required recognition of minor investment and owner name variations without duplicate creation or unsafe financial merges.
 ---
 
+Interactive review of unfamiliar names, categories, identifiers and document layouts is the normal recovery path. Preserve readable extracted data and ask where it belongs; do not substitute a blanket block or mandatory manual transcription.
+
+**Why:** The user repeated that third-party users must be able to resolve recognition discrepancies themselves within the upload workflow. Manual-entry recovery alone does not meet that requirement.
+
+**How to apply:** Show proposed associations and conflicting clues, permit explicit correction/confirmation, and audit the decision. Stop unsafe duplicate or destructive overwrite operations with their specific consequences, while keeping tenant/access and essential-data safeguards. Use manual transcription only when essential source details really cannot be read.
+
 Across asset imports, minor name variations must be recognisable as possible existing records rather than causing errors or defaulting to new investments or owners.
 
 **Why:** The user explicitly corrected overly literal name matching after a statement's formal investment name and expanded investor name caused a duplicate instead of an update.
