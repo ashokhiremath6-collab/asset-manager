@@ -11,7 +11,8 @@ type Dependencies = {
 
 /** Pure planning: no record, alias, owner or financial write occurs here. */
 export function reviewImportOwners(body: any, owners: ImportOwner[], aliases: ImportAlias[]) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return { body, issues: [] };
+  const evidence: Array<{ field: string; context: string; before: string; after: string; entityId: string | null }> = [];
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { body, issues: [], evidence };
   const result = structuredClone(body);
   const decisions = result?._importOwnerReview;
   const issues = new Map<string, ImportOwnerReviewIssue>();
@@ -25,9 +26,14 @@ export function reviewImportOwners(body: any, owners: ImportOwner[], aliases: Im
     const matched = matchImportOwner(name, owners, aliases);
     if (matched.entity) return matched.entity;
     const decision = decisions && Object.prototype.hasOwnProperty.call(decisions, name) ? decisions[name] : undefined;
-    if (decision === "__unassigned") return null;
+    if (decision === "__unassigned") {
+      evidence.push({ field: "Investor", context: "Statement owner", before: name, after: "Explicitly unassigned", entityId: null });
+      return null;
+    }
     if (typeof decision === "string" && ownerIds.has(decision)) {
-      return owners.find(owner => owner.id === decision)!;
+      const owner = owners.find(owner => owner.id === decision)!;
+      evidence.push({ field: "Investor", context: "Statement owner", before: name, after: owner.name, entityId: owner.id });
+      return owner;
     }
     issues.set(name, { name, candidates: matched.candidates.length
       ? matched.candidates.map(({ id, name }) => ({ id, name }))
@@ -64,7 +70,7 @@ export function reviewImportOwners(body: any, owners: ImportOwner[], aliases: Im
   };
   visit(result);
   delete result._importOwnerReview;
-  return { body: result, issues: [...issues.values()] };
+  return { body: result, issues: [...issues.values()], evidence };
 }
 
 export function registerImportOwnerReview(app: Express, dependencies: Dependencies) {
@@ -84,6 +90,7 @@ export function registerImportOwnerReview(app: Express, dependencies: Dependenci
         return;
       }
       req.body = review.body;
+      res.locals.importOwnerReviewEvidence = review.evidence;
       next();
     } catch (error) { next(error); }
   });

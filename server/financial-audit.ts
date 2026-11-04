@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { and, desc, eq, gte, lte, ilike, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lte, ilike, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { auditLogs, holdingCorrections, contractNoteImports, users } from "@shared/schema";
 import { storage } from "./storage";
 import { resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
@@ -58,7 +58,7 @@ export function registerFinancialAuditRoutes(app: Express) {
           .orderBy(desc(holdingCorrections.createdAt), desc(holdingCorrections.id)).limit(201);
         const receipts = await tx.select({ change: auditLogs, actor: users.username })
           .from(auditLogs).leftJoin(users, eq(users.id, auditLogs.actorUserId))
-          .where(and(...conditions(auditLogs), eq(auditLogs.action, "SERVER_WRITE_RECEIPT")))
+          .where(and(...conditions(auditLogs), inArray(auditLogs.action, ["SERVER_WRITE_RECEIPT", "IMPORT_RECOGNITION_REVIEW"])))
           .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(201);
         // Do not select source PDFs, raw parser metadata or full undo snapshots.
         const noteFields = {
@@ -91,10 +91,14 @@ export function registerFinancialAuditRoutes(app: Express) {
             changes: correctionDelta(change.beforeValues, change.afterValues),
           })),
           ...receipts.map(({ change, actor }) => ({
-            id: `receipt:${change.id}`, kind: "receipt", actor: actor || change.actorUserId || "Unknown",
+            id: `receipt:${change.id}`, kind: change.action === "IMPORT_RECOGNITION_REVIEW" ? "recognition" : "receipt", actor: actor || change.actorUserId || "Unknown",
             createdAt: change.createdAt, resource: change.entityType, recordId: change.entityId,
-            description: `${(change.newValues as any)?.method} ${(change.newValues as any)?.route}`,
-            changes: [],
+            description: change.action === "IMPORT_RECOGNITION_REVIEW"
+              ? "Import recognition selections accepted. This records the review, not proof that a financial save completed."
+              : `${(change.newValues as any)?.method} ${(change.newValues as any)?.route}`,
+            changes: change.action === "IMPORT_RECOGNITION_REVIEW" && Array.isArray((change.newValues as any)?.evidence)
+              ? (change.newValues as any).evidence.map((item: any) => ({ field: `${item.context} · ${item.field}`, before: item.before, after: item.after }))
+              : [],
           })),
         ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
       });

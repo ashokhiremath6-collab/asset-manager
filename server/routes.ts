@@ -270,6 +270,10 @@ import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { importNamesEqual, normalizeImportName, matchImportOwner, canonicalImportName } from "@shared/import-name-matching";
 import { registerImportOwnerReview } from "./import-owner-review";
+import { registerImportRecognitionReview } from "./import-recognition-review";
+import { loadImportRecognitionCatalog } from "./import-recognition-catalog";
+import { FI_INSTRUMENT_TYPES as FIXED_INCOME_CLASSIFICATIONS } from "@shared/fixed-income-types";
+import { registerImportWorkbookReview } from "./import-workbook-review";
 import {
   contractNoteImportRequestSchema, contractNoteReconciliationRequestSchema, contractNoteRequestError,
   MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_ROW_LIMIT_MESSAGE, holdingSourceSelectionsSchema,
@@ -3564,6 +3568,47 @@ export async function registerRoutes(
     tenant: resolveActiveTenantId, role: checkTenantRole,
     owners: tenantId => storage.getEntities(undefined, tenantId),
     aliases: tenantId => loadTenantImportOwnerAliases(tenantId),
+  });
+  registerImportRecognitionReview(app, {
+    tenant: resolveActiveTenantId, role: checkTenantRole, user: getUserId,
+    catalog: loadImportRecognitionCatalog,
+    record: async (tenantId, userId, reviewId, path, evidence) => {
+      const { auditLogs } = await import("@shared/schema");
+      await withTenantDbContext(userId, tenantId, async tx => {
+        const lock = await tx.execute(sql`SELECT pg_try_advisory_xact_lock(hashtext(${`import-recognition:${tenantId}:${reviewId}`})) AS claimed`);
+        if (!lock.rows[0]?.claimed) throw Object.assign(new Error("Review is already finishing."), { code: "IMPORT_RECOGNITION_CONSUMED" });
+        const [existing] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(
+          eq(auditLogs.tenantId, tenantId), eq(auditLogs.entityType, path),
+          eq(auditLogs.entityId, reviewId), eq(auditLogs.action, "IMPORT_RECOGNITION_REVIEW")));
+        if (existing) throw Object.assign(new Error("Review was already consumed."), { code: "IMPORT_RECOGNITION_CONSUMED" });
+        await tx.insert(auditLogs).values({
+          tenantId, actorUserId: userId, action: "IMPORT_RECOGNITION_REVIEW",
+          entityType: path, entityId: reviewId,
+          newValues: { description: "Recognition selections accepted; not proof of a completed financial save.", evidence },
+        });
+      });
+    },
+  });
+  registerImportWorkbookReview(app, {
+    tenant: resolveActiveTenantId, role: checkTenantRole,
+    record: async (req, tenantId, source) => {
+      const { auditLogs } = await import("@shared/schema");
+      const userId = getUserId(req);
+      await withTenantDbContext(userId, tenantId, tx => tx.insert(auditLogs).values({
+        tenantId, actorUserId: userId, action: "IMPORT_RECOGNITION_REVIEW",
+        entityType: "workbook_columns", entityId: crypto.randomUUID(),
+        newValues: { sourceHash: source.sourceHash, automaticVerification: false,
+          asOfDate: source.asOfDate, dateProvenance: source.dateProvenance, excludedRows: source.excludedRows,
+          evidence: Object.entries(source.mapping).map(([field, column]) => ({
+            field: field === "__currency" ? "Currency" : field === "__valuationDate" ? "Valuation date" :
+              field.startsWith("__scale.") ? `${field.slice("__scale.".length)} amount units` : field,
+            context: source.sheetName, before: source.columns[field],
+            after: column === "__skip" ? "Not imported" : field === "__valuationDate" ? source.asOfDate :
+              field === "__currency" || field === "__sheet" ? column :
+                field.startsWith("__scale.") ? `Multiply source amounts by ${column}` : field,
+          })) },
+      }).then(() => undefined));
+    },
   });
   const lrsReadCache = new LrsReadCache<any[]>();
   registerWorkspaceUpdates(app, tenantId => {
@@ -23034,7 +23079,7 @@ Respond with ONLY valid JSON:
     }
   });
 
-  const FI_INSTRUMENT_TYPES = ["CORPORATE_BOND", "GOVT_SECURITY", "SGB", "NCD", "ZERO_COUPON", "MONEY_MARKET", "SECURITISED", "PREFERENCE_SHARE", "TAX_FREE_BOND", "OTHER"];
+  const FI_INSTRUMENT_TYPES: readonly string[] = FIXED_INCOME_CLASSIFICATIONS;
   const inferFixedIncomeType = (name: string): string => {
     const n = (name || "").toLowerCase();
     if (/\bsgb\b|sovereign gold/.test(n)) return "SGB";

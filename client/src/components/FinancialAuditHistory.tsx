@@ -65,7 +65,7 @@ export function FinancialAuditHistory() {
         <div className="space-y-2">
           {history.data.rows.map(row => <details key={row.id} className="rounded border p-3">
             <summary className="cursor-pointer text-sm">
-              <strong>{row.actor}</strong> · {new Date(row.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {row.resource} · {row.kind === "correction" ? "Recorded correction" : row.kind === "contract_note" ? row.description : "Successful request"}
+              <strong>{row.actor}</strong> · {new Date(row.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {row.resource} · {row.kind === "correction" ? "Recorded correction" : row.kind === "contract_note" ? row.description : row.kind === "recognition" ? "Import recognition reviewed" : "Successful request"}
             </summary>
             <p className="mt-2 text-sm break-words">{row.description}</p>
             <p className="text-xs text-muted-foreground break-all">Record: {row.recordId || "Multiple or unspecified"}{row.version ? ` · Correction version ${row.version}` : ""}</p>

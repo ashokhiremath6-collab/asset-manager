@@ -19,6 +19,12 @@ Shared recognition must not become a generic financial upsert. Keep each asset's
 
 **Why:** The user's requirement spans all importers, but explicitly preserves independent asset processes. A name-recognition fix must not alter quantities, costs, legal ownership shares, dated marks or protected transaction history.
 
+Recognition acceptance and a completed financial save are different events. Keep that distinction explicit in audit history, and make approvals usable across autoscale instances without allowing concurrent reuse.
+
+**Why:** Native financial checks can still reject an entry after a user accepts its recognition choices. Labelling that acceptance as a successful import would mislead the owner reviewing staff activity; instance-local approvals can also cause avoidable failures after publishing.
+
+**How to apply:** Bind approval to the reviewed input, actor, workspace and current identity evidence, claim it once in shared storage, and retain the native save's own success/failure evidence. Never replay an uncertain financial write to recover a review.
+
 A missing investor assignment can masquerade as an unrecognised company even when its ISIN matches. Diagnose ownership before weakening security matching or asking for another upload.
 
 **Why:** A named broker note saved as unassigned searched only unassigned positions and missed a renamed company's correctly identified holding. Short and expanded investor names also existed as separate profiles, so name similarity could not safely select an owner.
