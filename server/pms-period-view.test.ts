@@ -123,6 +123,11 @@ test("PMS combined return uses real cash flows and keeps currencies separate", a
   const inr = totals.find(total => total.currency === "INR")!;
   assert.equal(inr.invested, 50);
   assert.equal(inr.withdrawn, 5);
+  assert.equal(inr.startValue, 1000);
+  assert.equal(inr.endValue, 1070);
+  const usd = totals.find(total => total.currency === "USD")!;
+  assert.equal(usd.startValue, 100);
+  assert.equal(usd.endValue, 110);
   assert.notEqual(inr.irrPct, (rows[0].irrPct! + rows[1].irrPct!) / 2);
   const filtered = selectPmsPeriodRows(rows, "Owner A", "Fund a");
   assert.equal(filtered.length, 1);
@@ -144,6 +149,8 @@ test("Missing evidence stays unavailable while supported PMS rows retain a label
   assert.equal(partial.complete, false);
   assert.ok(Number.isFinite(partial.irrPct));
   assert.equal(partial.excludedCount, 1);
+  assert.equal(partial.startValue, valid.startValue);
+  assert.equal(partial.endValue, valid.endValue);
   assert.equal(partial.statementWindowEstimated, true);
 });
 

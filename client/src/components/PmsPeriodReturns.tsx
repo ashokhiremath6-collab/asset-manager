@@ -70,6 +70,22 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
     {report && <>
       <p className="text-sm font-medium">Statement-based period XIRR — selected dates: {start} to {end} · {scope.label} · annualised</p>
       <div className="flex flex-wrap gap-3">{totals.map(total => <div key={total.currency} className="rounded border p-3">
+        <p className="text-sm font-semibold">{total.complete ? "Total PMS holdings" : "PMS holdings — available subtotal"} ({total.currency})</p>
+        <dl className="my-3 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-8">
+          <div>
+            <dt className="text-xs text-muted-foreground">Start date · {start}</dt>
+            <dd className="text-lg font-semibold tabular-nums" data-testid={`pms-opening-total-${total.currency}`}>
+              {money(total.investmentCount > 0 ? total.startValue : null, total.currency)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">End date · {end}</dt>
+            <dd className="text-lg font-semibold tabular-nums" data-testid={`pms-closing-total-${total.currency}`}>
+              {money(total.investmentCount > 0 ? total.endValue : null, total.currency)}
+            </dd>
+          </div>
+        </dl>
+        <p className="mb-2 text-xs text-muted-foreground">Both totals cover the same {total.investmentCount} PMS investments with usable period evidence, using their nearest saved statements. Actual statement dates are listed below.</p>
         <p className="text-sm font-semibold">{!total.complete ? "Partial estimated combined" : total.statementWindowEstimated ? "Estimated combined" : "Combined"} period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>
         <p className="text-xs text-muted-foreground">{total.investmentCount} supported · {total.excludedCount} unavailable in the displayed scope</p>
         {!total.complete && <p className="text-xs text-amber-700">Partial estimate: excludes the unavailable investments listed below; not the whole PMS portfolio.</p>}
