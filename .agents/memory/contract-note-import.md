@@ -3,6 +3,12 @@ name: Contract note import
 description: Durable integrity rules for universal contract-note imports and reversals
 ---
 
+Additional stock purchases must not be blocked solely because multiple existing entries share the reviewed owner and exact security identity. Show an alert and allow confirmation, with the destination and before/after balances visible.
+
+**Why:** The user explicitly identified the Triveni transaction as an additional purchase and required an alert plus confirm-and-save rather than a disabled action.
+
+**How to apply:** Apply the new shares and actual purchase cost once to one disclosed matching entry; preserve other lots. Allow a reviewed destination change without requiring it for the default. Keep owner, currency, identifier, stale-review and duplicate-application protections; this approval does not authorise merging existing records or overriding ambiguous sales.
+
 The user's target for the stock reconciliation exercise is a verified ISIN link for every stock ever owned, including exited positions. The user expects all future stock purchases to have ISIN evidence in their contract notes.
 
 **Why:** Complete security identity coverage is intended to prevent repeated historical disconnections, not just repair currently held positions.

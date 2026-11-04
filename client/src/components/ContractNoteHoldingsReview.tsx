@@ -22,7 +22,7 @@ type Preview = {
     key: string; name: string; entityName: string | null; isin: string | null;
     currency: string; action: string; beforeQuantity: number; quantityChange: number;
     afterQuantity: number; beforeCost: number | null; afterCost: number | null;
-    location?: string; valuationNotice?: string; evidenceOnly?: boolean;
+    location?: string; valuationNotice?: string; matchingNotice?: string; evidenceOnly?: boolean;
   }>;
 };
 const number = (value: number | null) => value == null ? "Unavailable" : value.toLocaleString("en-IN", { maximumFractionDigits: 4 });
@@ -144,20 +144,20 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
         ? "Supporting history confirmed. Current holdings and cash flows were not changed."
         : "This note has been applied to current holdings."}</p>}
       {!done && !!data?.sourceReviews?.length && <section className="space-y-3 rounded-md border p-3" aria-label="Link existing holdings">
-        <h3 className="font-semibold">Link sales to existing holdings</h3>
-        <p className="text-sm text-muted-foreground">These sales need an explicit match. Only eligible holdings for this investor are offered. Linking updates the existing asset in its current section; it does not create another sale.</p>
+        <h3 className="font-semibold">{data.sourceReviews.some(review => review.purchaseQuantity != null) ? "Review matching holdings" : "Link sales to existing holdings"}</h3>
+        <p className="text-sm text-muted-foreground">Only holdings for this investor and security are offered. For an additional purchase, a destination is already selected: you can confirm below or choose another entry. Sales without an exact match need an explicit selection.</p>
         {data.sourceReviews.map(review => <div key={review.key} className="space-y-2">
-          <label className="block text-sm font-medium" htmlFor={`source-${review.key}`}>{review.name} · {number(review.soldQuantity)} units sold</label>
+          <label className="block text-sm font-medium" htmlFor={`source-${review.key}`}>{review.name} · {review.purchaseQuantity != null ? `${number(review.purchaseQuantity)} units purchased` : `${number(review.soldQuantity)} units sold`}</label>
           <select id={`source-${review.key}`} aria-label={`Existing holding for ${review.name}`}
             className="h-10 w-full rounded-md border bg-background px-2 text-sm" disabled={saving}
-            value={drafts[review.key]?.holdingId || ""}
+            value={drafts[review.key]?.holdingId ?? review.selectedHoldingId ?? ""}
             onChange={event => {
               const candidate = review.candidates.find(candidate => candidate.holdingId === event.target.value);
               setDrafts(previous => ({ ...previous, [review.key]: { holdingId: event.target.value,
                 family: candidate?.family || "equity_holding", remaining: "", valueOnly: !!candidate?.valueOnly } }));
               setSourceDirty(true); setSaveError("");
             }}>
-            <option value="">Choose the existing holding</option>
+            {review.purchaseQuantity == null && <option value="">Choose the existing holding</option>}
             {review.candidates.map(candidate => <option key={candidate.holdingId} value={candidate.holdingId}>
               {candidate.location} — {candidate.name} · {candidate.valueOnly ? "Value-only entry" : `${number(candidate.quantity)} units`}
             </option>)}
@@ -185,6 +185,7 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
           <td className="p-2"><p className="font-medium">{change.name}</p><p className="text-xs text-muted-foreground">{change.entityName || "Unassigned"} · {change.isin} · {change.action}</p>
             {change.location && <p className="text-xs text-muted-foreground">{change.location}</p>}
             {change.valuationNotice && <p className="text-xs text-amber-700">{change.valuationNotice}</p>}
+            {change.matchingNotice && <p role="status" className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">{change.matchingNotice}</p>}
           </td>
           <td className="p-2 tabular-nums">{number(change.beforeQuantity)}</td>
           <td className="p-2 tabular-nums">{change.quantityChange > 0 ? "+" : ""}{number(change.quantityChange)}</td>

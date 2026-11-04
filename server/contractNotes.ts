@@ -1338,6 +1338,7 @@ type HoldingApplicationChange = {
   beforeCost: number | null; afterCost: number | null;
   location?: string;
   valuationNotice?: string;
+  matchingNotice?: string;
   evidenceOnly?: boolean;
 };
 
@@ -1602,13 +1603,40 @@ async function buildHoldingApplicationPlan(tx: any, args: {
       if (isPortfolio ? (holding.entityId || null) !== owner.id : (holding.entityName || null) !== owner.name) return false;
       return applicationSecurityKey({ isin: holding.isin, ticker: holding.ticker, exchange: holding.exchange, series: holding.series }) === securityKey;
     }) : [];
-    if (candidates.length > 1) applicationIssue(`"${first.name}" matches multiple current holdings for the reviewed owner.`, issues);
-    let state = candidates[0] ? { ...candidates[0] } : null;
-    let selectedSource: ApplicationSource | undefined;
     const selection = selections.find(s => s.key === (securityKey || groupKey));
+    const additionalPurchase = candidates.length > 1 && rows.every(row => row.action === "BUY");
+    // A purchase increases one existing lot, not every matching lot. Keep a
+    // stable, visible default and allow an optional reviewed destination choice.
+    const purchaseCandidates = additionalPurchase ? [...candidates].sort((a, b) =>
+      Number(b.quantity || 0) - Number(a.quantity || 0) || String(a.id).localeCompare(String(b.id))) : [];
+    const family = isPortfolio ? "equity_holding" : "equity_line";
+    const purchaseDestination = additionalPurchase
+      ? (selection ? purchaseCandidates.find(candidate => candidate.id === selection.holdingId && selection.family === family)
+        : purchaseCandidates[0]) : undefined;
+    if (candidates.length > 1 && !additionalPurchase) applicationIssue(`"${first.name}" matches multiple current holdings for the reviewed owner.`, issues);
+    if (additionalPurchase) {
+      sourceReviews.push({
+        key: securityKey || groupKey, name: first.name, soldQuantity: 0,
+        purchaseQuantity: rows.reduce((sum, row) => sum + Number(row.quantity), 0),
+        selectedHoldingId: purchaseDestination?.id,
+        candidates: purchaseCandidates.map(holding => ({
+          holdingId: holding.id, family, name: holding.companyName || holding.name,
+          location: isPortfolio ? "Direct Stocks" : note.bucket, quantity: Number(holding.quantity || 0), valueOnly: false,
+        })),
+      });
+      if (selection) {
+        usedSelections.add(selection.key);
+        if (!purchaseDestination || selection.remainingQuantity != null) {
+          applicationIssue(`The selected purchase holding for "${first.name}" is no longer eligible. Refresh the review.`, issues);
+        }
+      }
+    }
+    let state = additionalPurchase ? (purchaseDestination ? { ...purchaseDestination } : null)
+      : candidates[0] ? { ...candidates[0] } : null;
+    let selectedSource: ApplicationSource | undefined;
     const allSells = rows.every(row => row.action === "SELL");
     const soldQuantity = rows.reduce((sum, row) => sum + Number(row.quantity), 0);
-    if (selection && state) applicationIssue(`"${first.name}" already has an exact holding; do not link a second source.`, issues);
+    if (selection && state && !additionalPurchase) applicationIssue(`"${first.name}" already has an exact holding; do not link a second source.`, issues);
     if (!state && allSells && securityKey) {
       const localSources: ApplicationSource[] = sourceRows.filter(holding =>
         isPortfolio ? (holding.entityId || null) === owner.id : (holding.entityName || null) === owner.name
@@ -1744,13 +1772,16 @@ async function buildHoldingApplicationPlan(tx: any, args: {
       action: actions.size === 2 ? "MIXED" : first.action,
       beforeQuantity, quantityChange: afterQuantity - beforeQuantity, afterQuantity, beforeCost, afterCost,
       location: selectedSource?.location || (isPortfolio ? "Direct Stocks" : note.bucket),
+      ...(additionalPurchase ? {
+        matchingNotice: `More than one holding matches this security and owner. This is an additional purchase: only the selected entry receives the new shares and purchase cost; all other entries remain unchanged. Confirm that this purchase has not already been included.`,
+      } : {}),
       ...(selectedSource?.valueOnly ? {
         valuationNotice: "Remaining value and cost are prorated from the existing statement, not a new market valuation.",
       } : {}),
     };
     groups.push({ change, sourceHoldingId, after: state, created: !sourceHoldingId && afterQuantity > 0, source: selectedSource });
   }
-  if (selections.some(selection => !usedSelections.has(selection.key))) applicationIssue("A source selection does not belong to an unresolved sale in this note.", issues);
+  if (selections.some(selection => !usedSelections.has(selection.key))) applicationIssue("A holding selection does not belong to a reviewed purchase or unresolved sale in this note.", issues);
   return { note, portfolio, bucket: isPortfolio ? null : note.bucket, owner, rows: sourceRows, groups,
     changes: groups.map((group) => group.change), issues, holdingsSignature: baselineSignature, sourceReviews, selections, ownerReview };
 }

@@ -1,6 +1,46 @@
 import { test, expect } from "@playwright/test";
 import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
 
+test("additional purchase shows matching alert and can be confirmed without an extra selection", async ({ page }) => {
+  let applied = 0;
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [{
+    id: "note", noteNumber: "TEST", tradeDate: "2026-11-02", tradesCount: 1,
+    entryMode: "HISTORY_ONLY", holdingApplicationStatus: "NOT_APPLIED",
+  }] }));
+  await page.route("**/api/contract-notes/note/holdings-preview", route => route.fulfill({ json: {
+    status: "ready", reviewToken: "purchase-review", issues: [],
+    sourceReviews: [{
+      key: "isin:INE075B01012", name: "Triveni Power", soldQuantity: 0, purchaseQuantity: 210,
+      selectedHoldingId: "large",
+      candidates: [
+        { holdingId: "large", family: "equity_holding", name: "Triveni Power", location: "Direct Stocks", quantity: 11000, valueOnly: false },
+        { holdingId: "small", family: "equity_holding", name: "Triveni Power", location: "Direct Stocks", quantity: 100, valueOnly: false },
+      ],
+    }],
+    changes: [{
+      key: "isin:INE075B01012", name: "Triveni Power", entityName: "Investor", isin: "INE075B01012",
+      currency: "INR", action: "BUY", beforeQuantity: 11000, quantityChange: 210, afterQuantity: 11210,
+      beforeCost: 8889070, afterCost: 8984391,
+      matchingNotice: "More than one holding matches. This is an additional purchase: only the selected entry receives the new shares; all other entries remain unchanged.",
+    }],
+  } }));
+  await page.route("**/api/contract-notes/note/apply-holdings", route => {
+    expect(route.request().postDataJSON()).toEqual({ reviewToken: "purchase-review" });
+    applied++;
+    return route.fulfill({ json: { status: "applied", affectedPortfolioIds: [] } });
+  });
+  await page.goto("/contract-note-review-test.html");
+  await page.getByRole("button", { name: "Review holding changes", exact: true }).click();
+  await expect(page.getByText(/This is an additional purchase:/)).toBeVisible();
+  await expect(page.getByLabel("Existing holding for Triveni Power")).toHaveValue("large");
+  await expect(page.getByText("Triveni Power · 210 units purchased")).toBeVisible();
+  const confirm = page.getByTestId("button-confirm-holding-application");
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByText("This note has been applied to current holdings.", { exact: true })).toBeVisible();
+  expect(applied).toBe(1);
+});
+
 for (const width of [1100, 390]) {
   test(`a saved note can recover its investor and match a renamed company by ISIN at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

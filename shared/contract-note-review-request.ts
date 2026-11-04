@@ -58,5 +58,7 @@ export type HoldingSourceReview = {
   key: string;
   name: string;
   soldQuantity: number;
+  purchaseQuantity?: number;
+  selectedHoldingId?: string;
   candidates: HoldingSourceCandidate[];
 };

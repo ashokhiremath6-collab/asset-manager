@@ -504,6 +504,76 @@ test("reviewed historical full exit deletes current bucket row but preserves sou
   assert.equal(applied.status, "applied");
 });
 
+test("additional purchase with multiple matching lots alerts and applies once without changing the other lots", async () => {
+  const rollback = `${TAG}-purchase-lots-rollback`;
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} purchase lots`, type: "DIRECT_EQUITY", currency: "INR",
+    }).returning();
+    const [baseline] = await tx.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-09-01" }).returning();
+    const [large, small, peer] = await tx.insert(equityHoldings).values([
+      { snapshotId: baseline.id, entityId, companyName: "Triveni Power", isin: "INE075B01012",
+        quantity: 11000, purchaseValue: 8889070, marketPrice: 900, currentValue: 9900000 },
+      { snapshotId: baseline.id, entityId, companyName: "Triveni Power Ltd", isin: "INE075B01012",
+        quantity: 100, purchaseValue: 80000, marketPrice: 900, currentValue: 90000 },
+      { snapshotId: baseline.id, entityId: null, companyName: "Triveni Power", isin: "INE075B01012",
+        quantity: 20000, purchaseValue: 16000000, marketPrice: 900, currentValue: 18000000 },
+    ]).returning();
+    const imported = await applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, entityName: `${TAG} Owner`, noteNumber: note(),
+      tradeDate: "2026-09-15", entryMode: "HISTORY_ONLY", trades: [trade("BUY", 210, 95321)],
+    });
+    const args = { tenantId, userId, noteId: imported.noteImportId };
+    const checked = await previewReviewedContractNoteHoldingApplication(tx as any, args);
+    assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+    assert.match(checked.changes[0].matchingNotice!, /additional purchase/);
+    assert.equal(checked.changes[0].beforeQuantity, 11000);
+    assert.equal(checked.changes[0].afterQuantity, 11210);
+    assert.equal(checked.changes[0].afterCost, 8984391);
+    assert.equal(checked.sourceReviews![0].selectedHoldingId, large.id);
+    assert.equal(checked.sourceReviews![0].candidates.length, 2, "another owner's shares are never offered");
+    await applyReviewedContractNoteHoldingApplication(tx as any, { ...args, reviewToken: checked.reviewToken! });
+    const current = await applicationPortfolioRows(tx as any, portfolio.id);
+    assert.equal(current.find(row => row.positionId === large.id).quantity, 11210);
+    assert.equal(current.find(row => row.positionId === small.id).quantity, 100);
+    assert.equal(current.find(row => row.positionId === peer.id).quantity, 20000);
+    assert.equal((await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId))).length, 1);
+    const [saved] = await tx.select().from(contractNoteImports).where(eq(contractNoteImports.id, imported.noteImportId));
+    assert.match((saved.holdingApplicationJson as any).changes[0].matchingNotice, /additional purchase/);
+    await assert.rejects(() => applyReviewedContractNoteHoldingApplication(tx as any, {
+      ...args, reviewToken: checked.reviewToken!,
+    }), /already used|already.*applied/);
+    throw new Error(rollback);
+  }), error => error instanceof Error && error.message === rollback);
+});
+
+test("additional purchase destination changes require a fresh bound review and preserve other entries", async () => {
+  await wipe();
+  const holdings = await db.insert(equityLineHoldings).values([100, 50].map(quantity => ({
+    tenantId, userId, bucket: "IIFL", entityName: `${TAG} Owner`, name: "HCC Ltd",
+    isin: "INE075B01012", quantity, purchaseValue: quantity * 10, marketPrice: 12, currentValue: quantity * 12,
+  }))).returning();
+  const imported = await historyOnly([trade("BUY", 20, 300)]);
+  const args = { tenantId, userId, noteId: imported.noteImportId };
+  const first = await preview(imported.noteImportId);
+  assert.equal(first.status, "ready", JSON.stringify(first.issues));
+  const selections: HoldingSourceSelection[] = [{
+    key: first.changes[0].key, family: "equity_line", holdingId: holdings[1].id,
+  }];
+  await assert.rejects(() => apply(imported.noteImportId, first.reviewToken!, selections), /changed since review/);
+  const checked = await preview(imported.noteImportId, selections);
+  assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+  assert.equal(checked.changes[0].beforeQuantity, 50);
+  assert.equal(checked.changes[0].afterQuantity, 70);
+  const invalid = await preview(imported.noteImportId, [{ ...selections[0], holdingId: entityId }]);
+  assert.equal(invalid.status, "blocked", "non-candidate IDs cannot be forced through confirmation");
+  await apply(imported.noteImportId, checked.reviewToken!, selections);
+  const current = await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
+  assert.equal(current.find(row => row.id === holdings[0].id)!.quantity, 100);
+  assert.equal(current.find(row => row.id === holdings[1].id)!.quantity, 70);
+  assert.equal(current.find(row => row.id === holdings[1].id)!.purchaseValue, 800);
+});
+
 test("partial sell and buy use exact identity, proportional cost, and one durable application", async () => {
   await wipe();
   await db.insert(equityLineHoldings).values({
