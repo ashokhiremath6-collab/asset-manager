@@ -3,6 +3,12 @@ name: Contract note import
 description: Durable integrity rules for universal contract-note imports and reversals
 ---
 
+Automatic reader failure must have a self-service recovery path; third-party users cannot be expected to repair the backend.
+
+**Why:** The user explicitly required ordinary document problems to be resolvable within the product, not through repeated developer intervention.
+
+**How to apply:** Allow explicit user transcription/correction against retained source evidence, label it user-entered rather than automatically verified, and keep the normal owner, duplicate, history and separate holding-application checks. Manual acceptance must never turn failed automatic extraction into a claim of verified completeness.
+
 Additional stock purchases must not be blocked solely because multiple existing entries share the reviewed owner and exact security identity. Show an alert and allow confirmation, with the destination and before/after balances visible.
 
 **Why:** The user explicitly identified the Triveni transaction as an additional purchase and required an alert plus confirm-and-save rather than a disabled action.

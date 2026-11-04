@@ -30,6 +30,7 @@ import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { calculateStockHoldingPerformance } from "./stock-holding-performance";
+import { buildManualNoteReview, readManualNoteSource } from "./contract-note-manual-review";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherTenantId = "";
@@ -39,6 +40,37 @@ const trade = (action: "BUY" | "SELL", quantity: number, amount: number) => ({
   rowId: `${TAG}-fill-${++seq}`,
   name: `${TAG} HCC Ltd`, isin: "INE075B01012", symbol: "HCC", exchange: "NSE", series: "EQ",
   action, quantity, price: amount / quantity, netAmount: amount,
+});
+
+test("user-entered recovery saves source and ledger atomically without changing holdings", async () => {
+  const rollback = `${TAG}-manual-source-rollback`;
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const original = Buffer.from("synthetic original broker note");
+    const parsed = buildManualNoteReview({
+      noteNumber: note(), tradeDate: "2026-01-02", broker: "Test Broker", clientName: `${TAG} Owner`, accepted: true,
+      trades: [{ name: `${TAG} HCC Ltd`, isin: "INE075B01012", exchange: "NSE", action: "BUY",
+        quantity: 10, price: 100, netAmount: 1002, tradeId: "manual-123" }],
+    }, { buffer: original, originalname: "synthetic.pdf", mimetype: "application/pdf" });
+    const result = await applyContractNoteImport(tx, {
+      tenantId, userId, bucket: "IIFL", entityName: `${TAG} Owner`,
+      noteNumber: parsed.noteNumber!, tradeDate: parsed.tradeDate!, broker: parsed.broker,
+      trades: parsed.trades, entryMode: "HISTORY_ONLY",
+      sourceMeta: { sourceFileHash: parsed.fileHash, parserVersion: parsed.parserVersion,
+        documentType: parsed.documentType, sourceMetadata: parsed.sourceMetadata },
+    });
+    const [saved] = await tx.select().from(contractNoteImports).where(eq(contractNoteImports.id, result.noteImportId));
+    assert.equal(saved.documentType, "USER_ENTERED");
+    assert.deepEqual(readManualNoteSource(saved.sourceMetadata)?.buffer, original);
+    const fills = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, saved.id));
+    assert.equal(fills.length, 1);
+    assert.equal(fills[0].amount, 1002);
+    assert.equal(fills[0].entryMode, "HISTORY_ONLY");
+    assert.equal(fills[0].needsReview, true);
+    const changed = await tx.select().from(equityLineHoldings).where(and(
+      eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.name, `${TAG} HCC Ltd`)));
+    assert.equal(changed.length, 0);
+    throw new Error(rollback);
+  }), error => error instanceof Error && error.message === rollback);
 });
 
 test("an unassigned saved note recovers through reviewed owner and exact ISIN despite renamed company", async () => {

@@ -1,6 +1,53 @@
 import { test, expect } from "@playwright/test";
 import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
 
+test("reader failure offers manual correction with retained file and an explicit review, without saving automatically", async ({ page }) => {
+  let parseCalls = 0;
+  let writes = 0;
+  await page.route("**/api/entities", route => route.fulfill({ json: [{ id: "owner", name: "Test Investor" }] }));
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/import", route => { writes++; return route.fulfill({ status: 500, json: {} }); });
+  await page.route("**/api/contract-notes/parse", route => {
+    parseCalls++;
+    if (parseCalls === 1) return route.fulfill({ status: 504, json: { message: "Statement reading exceeded the processing limit." } });
+    const body = route.request().postData() || "";
+    expect(body).toContain('name="file"');
+    expect(body).toContain("synthetic original evidence");
+    expect(body).toContain('name="manualReview"');
+    expect(body).toContain('"accepted":true');
+    expect(body).toContain('"netAmount":1002');
+    expect(body).not.toContain('name="password"');
+    return route.fulfill({ json: {
+      broker: "Test Broker", noteNumber: "TEST-1", tradeDate: "2025-01-02", clientName: "Test Investor",
+      trades: [{ rowId: "a".repeat(64), name: "Example Ltd", isin: "INE000A01010", exchange: "NSE", action: "BUY",
+        quantity: 10, price: 100, netAmount: 1002, needsReview: true, reviewReasons: ["User-entered figures"] }],
+      warnings: ["User-entered figures. Check every fill against the original note."],
+      parseSessionId: "00000000-0000-4000-8000-000000000001",
+      documentType: "USER_ENTERED", documentConfidence: null, alreadyImported: false,
+    } });
+  });
+  await page.route("**/api/contract-notes/reconcile-preview", route => route.fulfill({ json: { items: [], summary: {} } }));
+  await page.goto("/contract-note-review-test.html?parse");
+  await page.getByTestId("input-contract-note-file").setInputFiles({
+    name: "source.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic original evidence"),
+  });
+  await expect(page.getByTestId("contract-note-parse-error")).toContainText("processing limit");
+  await page.getByRole("button", { name: "Enter or correct trades from original document" }).click();
+  const entry = page.getByRole("region", { name: "Enter contract note from original" });
+  await entry.getByLabel("Broker", { exact: true }).fill("Test Broker");
+  await entry.getByLabel("Note number", { exact: true }).fill("TEST-1");
+  await entry.getByLabel("Trade date", { exact: true }).fill("2025-01-02");
+  await entry.getByLabel("Investor", { exact: true }).selectOption("Test Investor");
+  await entry.getByLabel("Trade fills from your spreadsheet").fill("Example Ltd\tINE000A01010\tNSE\tBUY\t10\t100\t1002\t123");
+  const review = entry.getByRole("button", { name: "Review entered trades" });
+  await expect(review).toBeDisabled();
+  await entry.getByRole("checkbox").check();
+  await review.click();
+  await expect(page.getByText("User-entered figures. Check every fill against the original note.", { exact: true })).toBeVisible();
+  expect(parseCalls).toBe(2);
+  expect(writes).toBe(0);
+});
+
 test("additional purchase shows matching alert and can be confirmed without an extra selection", async ({ page }) => {
   let applied = 0;
   await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [{

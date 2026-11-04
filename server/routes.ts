@@ -13554,13 +13554,16 @@ export async function registerRoutes(
   // ─── Contract Note Import (direct stocks) ───────────
   // Parse a broker contract note into a source-preserving trade preview.
   // Nothing is written until the user reviews and confirms selected rows.
-  app.post("/api/contract-notes/parse", upload.single("file"), async (req: Request, res: Response) => {
+  app.post("/api/contract-notes/parse", multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 20 * 1024 * 1024, fieldSize: 8 * 1024 * 1024, files: 1, fields: 8 },
+  }).single("file"), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
-      if (!await unlockReqPdfs(req, res, tenantId)) return;
+      if (!req.body?.manualReview && !await unlockReqPdfs(req, res, tenantId)) return;
       if (req.body?.entryMode && req.body.entryMode !== "HISTORY_ONLY") {
         return res.status(409).json({
           message: "Contract notes are reconciliation evidence only. They cannot change the manually maintained current holdings.",
@@ -13592,8 +13595,17 @@ export async function registerRoutes(
         : requestedBucket!;
 
       const { parseContractNoteFile } = await import("./contract-note-parser");
-      const result = await parseContractNoteFile(file.buffer, file.originalname, file.mimetype,
-        requestedBucket === "STF" ? { shortTermFunds: true } : undefined);
+      const { buildManualNoteReview, manualNotePreview } = await import("./contract-note-manual-review");
+      const result = req.body?.manualReview
+        ? buildManualNoteReview(JSON.parse(req.body.manualReview), file)
+        : await parseContractNoteFile(file.buffer, file.originalname, file.mimetype,
+          requestedBucket === "STF" ? { shortTermFunds: true } : undefined);
+      if (req.body?.manualReview) {
+        const owners = await storage.getEntities(undefined, tenantId);
+        if (!findUniqueContractNoteEntityName(result.clientName || "", owners)) {
+          return res.status(400).json({ message: "Select an existing investor from this workspace." });
+        }
+      }
 
       // Duplicate status is target/book-aware: the same source file may
       // legitimately belong to a different direct-equity book.
@@ -13628,8 +13640,11 @@ export async function registerRoutes(
         entryMode,
         result,
       });
-      res.json({ ...result, alreadyImported, parseSessionId, entryMode });
+      res.json({ ...manualNotePreview(result), alreadyImported, parseSessionId, entryMode });
     } catch (err: any) {
+      if (req.body?.manualReview && (err?.name === "ZodError" || err instanceof SyntaxError)) {
+        return res.status(400).json({ message: err?.issues?.map((issue: any) => `${issue.path.join(".")}: ${issue.message}`).join("; ") || "Check the manually entered note details." });
+      }
       if (err?.code === "PASSWORD_REQUIRED") {
         return res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
       }
@@ -13961,7 +13976,17 @@ export async function registerRoutes(
       if (portfolioId) conds.push(eqOp(contractNoteImports.portfolioId, portfolioId));
       else if (bucket) conds.push(eqOp(contractNoteImports.bucket, bucket));
       const rows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        tx.select().from(contractNoteImports)
+        tx.select({
+          id: contractNoteImports.id, broker: contractNoteImports.broker,
+          noteNumber: contractNoteImports.noteNumber, tradeDate: contractNoteImports.tradeDate,
+          bucket: contractNoteImports.bucket, portfolioId: contractNoteImports.portfolioId,
+          entityName: contractNoteImports.entityName, entryMode: contractNoteImports.entryMode,
+          tradesCount: contractNoteImports.tradesCount, createdAt: contractNoteImports.createdAt,
+          reversalOfImportId: contractNoteImports.reversalOfImportId,
+          holdingApplicationStatus: contractNoteImports.holdingApplicationStatus,
+          holdingsAppliedAt: contractNoteImports.holdingsAppliedAt,
+          hasOriginalDocument: sql<boolean>`${contractNoteImports.sourceMetadata} ? 'originalDocument'`,
+        }).from(contractNoteImports)
           .where(andOp(...conds))
           .orderBy(descOp(contractNoteImports.createdAt))
           .limit(50));
@@ -13980,6 +14005,25 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[contract-note-recent] Error:", err);
       res.status(500).json({ message: err.message || "Failed to list contract-note imports" });
+    }
+  });
+
+  app.get("/api/contract-notes/:id/source-document", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const { contractNoteImports } = await import("@shared/schema");
+      const [note] = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.select({ metadata: contractNoteImports.sourceMetadata }).from(contractNoteImports)
+          .where(and(eq(contractNoteImports.tenantId, tenantId), eq(contractNoteImports.id, String(req.params.id)))));
+      const { readManualNoteSource } = await import("./contract-note-manual-review");
+      const source = note && readManualNoteSource(note.metadata);
+      if (!source) return res.status(404).json({ message: "No retained source document found." });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(source.fileName)}`);
+      res.send(source.buffer);
+    } catch {
+      res.status(500).json({ message: "Could not retrieve the original document." });
     }
   });
 

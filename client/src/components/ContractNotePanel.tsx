@@ -16,6 +16,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 import { ContractNoteHoldingsReview } from "./ContractNoteHoldingsReview";
 import { ContractNoteAssetSummary } from "./ContractNoteAssetSummary";
 import { ContractNoteReconciliationPreview } from "./ContractNoteReconciliationPreview";
+import { ContractNoteManualEntry } from "./ContractNoteManualEntry";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
@@ -133,6 +134,7 @@ type RecentContractNote = {
   createdAt: string;
   reversed?: boolean;
   holdingApplicationStatus?: string;
+  hasOriginalDocument?: boolean;
 };
 
 type EntityAlias = ImportAlias & {
@@ -216,6 +218,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+            {n.hasOriginalDocument && <Button size="sm" variant="outline" asChild><a href={`/api/contract-notes/${encodeURIComponent(n.id)}/source-document`}>Original document</a></Button>}
             {!n.reversed && n.entryMode === "HISTORY_ONLY" && <Button size="sm" variant="outline" onClick={() => setReviewId(n.id)}>{n.holdingApplicationStatus === "APPLIED" ? "View application" : "Review holding changes"}</Button>}
             {!n.reversed && n.entryMode === "HISTORY_ONLY" && <Button size="sm" variant="outline" onClick={() => setReconciliationReviewId(reconciliationReviewId === n.id ? null : n.id)}>Reconciliation preview</Button>}
             <Button
@@ -258,6 +261,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const entryMode = "HISTORY_ONLY" as const;
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [manualEntry, setManualEntry] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importedNoteId, setImportedNoteId] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ContractNoteParse | null>(null);
@@ -334,6 +338,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const parseFile = async (
     file: File,
     selectedEntryMode: "HISTORY_ONLY" = entryMode,
+    manualReview?: unknown,
   ) => {
     latestFile.current = file;
     setFileName(file.name);
@@ -347,7 +352,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     try {
       const fd = new FormData();
       fd.append("file", file);
-      if (password) fd.append("password", password);
+      if (manualReview) fd.append("manualReview", JSON.stringify(manualReview));
+      else if (password) fd.append("password", password);
       fd.append("entryMode", selectedEntryMode);
       if ("bucket" in target) fd.append("bucket", target.bucket);
       else fd.append("portfolioId", target.portfolioId);
@@ -357,6 +363,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         toast({ title: "No trades found", description: "Couldn't detect any supported trades in that file.", variant: "destructive" });
       }
       setParsed(p);
+      setManualEntry(false);
       const acceptedDocumentType = p.documentType === "CONTRACT_NOTE" ||
         p.documentType === "STATEMENT_OF_TRADES";
       setSelected(p.trades.map((trade) =>
@@ -382,7 +389,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     } catch (err: any) {
       const message = err instanceof Error ? err.message : "Could not read the contract note. Retry the file.";
       setParseError(message);
-      toast({ title: "Parse failed", description: message, variant: "destructive" });
+      toast({ title: manualReview ? "Check entered details" : "Automatic reading could not finish", description: manualReview ? message : `${message} You can enter the trades from the original document instead.`, variant: "destructive" });
     } finally {
       setParsing(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -390,6 +397,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   };
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setManualEntry(false);
     const file = e.target.files?.[0];
     if (file) await parseFile(file);
   };
@@ -549,7 +557,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         </div>
         <div className="space-y-1.5">
           <Label>PDF password (if protected)</Label>
-          <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Usually your PAN" data-testid="input-contract-note-password" />
+          <Input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Usually your PAN" data-testid="input-contract-note-password" />
         </div>
         <div className="space-y-1.5">
           <Label>Import protection</Label>
@@ -558,11 +566,16 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           </div>
         </div>
       </div>
+      {latestFile.current && !parsing && !manualEntry && !parsed?.alreadyImported && <Button variant="outline" onClick={() => setManualEntry(true)}>Enter or correct trades from original document</Button>}
+      {manualEntry && latestFile.current && <ContractNoteManualEntry fileName={fileName} entities={entities} busy={parsing}
+        initial={parsed || undefined}
+        onCancel={() => setManualEntry(false)}
+        onReview={details => { if (latestFile.current) void parseFile(latestFile.current, entryMode, details); }} />}
       <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
         First record the audited BUY/SELL trades, then review and explicitly apply their changes to current holdings. Already imported a note? Use Review holding changes under Recent imports below.
       </div>
 
-      {parsed && parsed.trades.length > 0 && (
+      {!manualEntry && parsed && parsed.trades.length > 0 && (
         <div className="space-y-3">
           {parsed.alreadyImported && (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400" data-testid="text-already-imported">
