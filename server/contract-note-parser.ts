@@ -1300,7 +1300,9 @@ function normalizeKotakText(text: string): string {
 export function extractKotakEquitySummary(text: string): Record<string, unknown>[] {
   text = normalizeKotakText(text);
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
-  const start = text.indexOf("Equity Segment Summary");
+  // Kotak uses both headings for the same cash-market summary layout.
+  // Recognition must not send an otherwise verifiable note through AI.
+  const start = text.search(/\bEquity(?:\s*\/\s*EGR)?\s+Segment\s+Summary\b/i);
   const detailHeader = /Exch\s+Order/g;
   detailHeader.lastIndex = Math.max(start, 0);
   const end = detailHeader.exec(text)?.index ?? -1;

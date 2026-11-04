@@ -24,6 +24,19 @@ test("verified Kotak path accepts short trade IDs, validates totals and parses h
   assert.equal((result.trades as any[])[0].isin, "INE149A01033");
 });
 
+test("Kotak Equity / EGR headings use the verified reader with all fills retained", () => {
+  for (const heading of ["Equity / EGR Segment Summary", "Equity/EGR Segment Summary", "Equity / EGR\nSegment Summary"]) {
+    const source = syntheticNote({ count: 318 }).replace("Equity Segment Summary", heading);
+    const result = parseVerifiedKotakText(source);
+    assert.ok(result, heading);
+    assert.equal((result.trades as any[]).length, 318);
+    assert.equal((result.trades as any[]).reduce((sum, row) => sum + row.quantity, 0), 318);
+    assert.equal((result.trades as any[])[0].isin, "INE149A01033");
+    assert.equal(parseVerifiedKotakText(source.replace("318 100.0000", "319 100.0000")), null,
+      "the alternative heading must not bypass quantity reconciliation");
+  }
+});
+
 function syntheticNote(options: { exchange?: string; id?: string; side?: string; count?: number } = {}) {
   const { exchange = "NSE", id = "1234567", side = "S", count = 1 } = options;
   const rate = side === "S" ? 99 : 101;
