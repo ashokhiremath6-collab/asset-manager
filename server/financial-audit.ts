@@ -95,10 +95,14 @@ export function registerFinancialAuditRoutes(app: Express) {
             createdAt: change.createdAt, resource: change.entityType, recordId: change.entityId,
             description: change.action === "IMPORT_RECOGNITION_REVIEW"
               ? "Import recognition selections accepted. This records the review, not proof that a financial save completed."
-              : `${(change.newValues as any)?.method} ${(change.newValues as any)?.route}`,
+              : (change.newValues as any)?.operation === "Move PMS to Alternatives"
+                ? `Moved ${(change.newValues as any)?.name || "investment"} from PMS to Alternatives / Other. Documents and financial history retained; no purchase or sale.`
+                : `${(change.newValues as any)?.method} ${(change.newValues as any)?.route}`,
             changes: change.action === "IMPORT_RECOGNITION_REVIEW" && Array.isArray((change.newValues as any)?.evidence)
               ? (change.newValues as any).evidence.map((item: any) => ({ field: `${item.context} · ${item.field}`, before: item.before, after: item.after }))
-              : [],
+              : (change.newValues as any)?.operation === "Move PMS to Alternatives"
+                ? [{ field: "Asset class", before: "PMS", after: "Alternatives / Other" }]
+                : [],
           })),
         ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
       });

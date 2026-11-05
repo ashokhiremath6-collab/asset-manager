@@ -8,6 +8,17 @@ import { ImportOwnerDiagnostics } from "./components/ImportOwnerDiagnostics";
 import { ChevronHoldingsTable } from "./components/ChevronHoldingsTable";
 import "./index.css";
 import { fetchWithImportOwnerReview } from "./lib/import-owner-review";
+import PmsMoveToAlternativesDialog from "./components/PmsMoveToAlternativesDialog";
+function PmsMoveHarness() {
+  const [open, setOpen] = useState(true);
+  const [moved, setMoved] = useState(false);
+  return <main className="p-4">
+    <PmsMoveToAlternativesDialog portfolio={open ? { id: "fixture-aif", name: "Example AIF",
+      entityName: "Example Owner", currency: "USD" } : null}
+      onClose={() => setOpen(false)} onMoved={() => setMoved(true)} />
+    <output>{moved ? "Move completed" : "No move saved"}</output>
+  </main>;
+}
 function ImportRecognitionHarness() {
   const [result, setResult] = useState("");
   return <main className="p-4"><button className="border p-2" onClick={async () => {
@@ -28,7 +39,9 @@ function ImportRecognitionHarness() {
     }}>Read sample workbook</button>
     <output>{result}</output></main>;
 }
-const content = location.search.includes("recognition-review")
+const content = location.search.includes("pms-move")
+  ? <PmsMoveHarness />
+  : location.search.includes("recognition-review")
   ? <ImportRecognitionHarness />
   : location.search.includes("owner-diagnostics")
   ? <ImportOwnerDiagnostics />

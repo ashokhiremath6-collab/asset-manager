@@ -22,7 +22,8 @@ import {
   Plus, Briefcase, ArrowRight, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
   FileSpreadsheet, Loader2, Upload, List, LayoutGrid,
 } from "lucide-react";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ActionsMenu } from "@/components/ActionsMenu";
+import PmsMoveToAlternativesDialog from "@/components/PmsMoveToAlternativesDialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -120,6 +121,7 @@ export default function PMS() {
 
   // Statement-file import (asset-manager PDF/image, AI-extracted)
   const [stmtImport, setStmtImport] = useState<{ parsed: any; file: File } | null>(null);
+  const [movePms, setMovePms] = useState<PmsItem | null>(null);
 
   const handleWrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -602,6 +604,10 @@ export default function PMS() {
       )}
 
       <PmsPeriodReturns entityName={entityFilter} search={fundSearch} />
+      <PmsMoveToAlternativesDialog portfolio={movePms} onClose={() => setMovePms(null)} onMoved={() => {
+        void queryClient.invalidateQueries();
+        toast({ title: "Investment moved to Alternatives", description: "Documents and financial history have been retained." });
+      }} />
 
       {/* Table */}
       {isLoading ? (
@@ -692,6 +698,7 @@ export default function PMS() {
                   { label: pms.setupRequired ? "Complete setup" : "Reconstruct history", onClick: () => { window.location.href = `/pms/${pms.id}`; } },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } },
                 ],
+                menuActions: [{ label: "Move to Alternatives", onClick: () => setMovePms(pms) }],
               }))}
               editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."
               purchaseDateLabel="Date of Inception"
@@ -812,6 +819,9 @@ export default function PMS() {
                               View <ArrowRight className="size-3" />
                             </button>
                           </Link>
+                          <ActionsMenu triggerLabel={`${pms.name} actions`} items={[
+                            { label: "Move to Alternatives", onSelect: () => setMovePms(pms) },
+                          ]} />
                         </div>
                       </td>
                     </tr>

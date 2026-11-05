@@ -5,6 +5,12 @@ description: Integrity rules for reclassifying a holding from one asset register
 
 Cross-class moves must create the destination from the source's correction-overlaid effective values and archive the source from current views in the same database transaction. Preserve tenant, owner, currency, dates, valuation, reported return, meaningful notes, and the original source evidence.
 
+**Shared-storage exception:** PMS → Alternatives is an in-place classification change, not a create/archive transfer. Move the complete name+owner+currency statement group together, retaining every portfolio, snapshot, holding, cash-flow correction/reversal and document ID. Alternatives readers must treat those re-imported records as one investment.
+
+**Why:** Both sections already use the same portfolio/snapshot/cash-flow storage. Copying financial rows or archiving one of the statement-group records would unnecessarily risk lost lineage or double-counted history.
+
+**How to apply:** Review and version the group, reject an existing destination identity, change classification atomically with an actor-bound audit record, and never create purchase/sale flows. Preserve original financial fields and source provenance; use Alternatives-native returns after moving.
+
 **Why:** A create-then-delete UI sequence can fail halfway and double-count the asset; deleting the source loses audit lineage; reading the raw imported row can discard audited corrections. The user explicitly requires all history to survive and then follow the destination section's native accounting rules.
 
 **How to apply:** Lock by tenant and source record, reject destination duplicates, project active dated valuations and complete correction/reversal cash-flow chains into the destination's native ledgers, relink related trade evidence, then archive the source from current totals before commit. Keep original source and correction rows as immutable audit evidence. A malformed, contradictory, or ambiguous history row must roll back the whole move—never omit, invent, or double-count it.

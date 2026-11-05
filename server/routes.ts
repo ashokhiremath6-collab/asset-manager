@@ -353,6 +353,8 @@ import { LrsReadCache } from "./lrs-read-cache";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { calculateBracketedXIRR } from "@shared/xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
+import { reviewOrMovePms, PmsMoveError } from "./pms-alternatives-move";
+import { alternativePortfolioGroups } from "@shared/alternative-portfolio-groups";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
@@ -5890,8 +5892,9 @@ export async function registerRoutes(
 
       const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
       const { calculatePmsXirrComparison } = await import("./pms-cash-flow-xirr");
-      const results = await Promise.all(altPortfolios.map(async (alt: any) => {
-        const snaps = await storage.getSnapshotsByPortfolio(alt.id);
+      const results = await Promise.all(alternativePortfolioGroups(altPortfolios).map(async (group) => {
+        const alt = group[0];
+        const snaps = (await Promise.all(group.map(p => storage.getSnapshotsByPortfolio(p.id)))).flat();
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
           const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
           if (d !== 0) return d;
@@ -5936,11 +5939,11 @@ export async function registerRoutes(
               ? holdings[0].irr
               : null;
 
-          const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-            storage.getPmsCashFlows(alt.id, tx));
+          const flows = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
+            (await Promise.all(group.map(p => storage.getPmsCashFlows(p.id, tx)))).flat());
           paymentCount = flows.length;
           let comparison = calculatePmsXirrComparison({
-            scope: { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: [alt.id] },
+            scope: { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: group.map(p => p.id) },
             flows,
             currentValue: latest.totalValue == null ? NaN : Number(latest.totalValue),
             terminalDate: snapshotDateToIso(latest.asOfDate),
@@ -6003,6 +6006,33 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/pms/:id/move-to-alternatives/preview", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      res.json(await withTenantDbContext(getUserId(req), tenantId, tx =>
+        reviewOrMovePms(tx, { tenantId, userId: getUserId(req), id: param(req, "id") })));
+    } catch (error) {
+      res.status(error instanceof PmsMoveError ? error.status : 500).json({
+        message: error instanceof PmsMoveError ? error.message : "Could not prepare the move. No investment was changed.",
+      });
+    }
+  });
+  app.post("/api/pms/:id/move-to-alternatives", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    if (typeof req.body?.reviewVersion !== "string" || !/^[a-f0-9]{64}$/.test(req.body.reviewVersion))
+      return res.status(400).json({ message: "Review this investment before moving it." });
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        reviewOrMovePms(tx, { tenantId, userId: getUserId(req), id: param(req, "id"), reviewVersion: req.body.reviewVersion }));
+      res.json({ ...result, destination: `/alternatives/${param(req, "id")}` });
+    } catch (error) {
+      res.status(error instanceof PmsMoveError ? error.status : 500).json({
+        message: error instanceof PmsMoveError ? error.message : "Could not complete the move. Refresh to check the investment before trying again.",
+      });
+    }
+  });
   app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
@@ -8755,9 +8785,9 @@ export async function registerRoutes(
 
       // A mandate can have several portfolio records after historical imports.
       // The visible history must use the same owner/currency-scoped group as XIRR.
-      const groupPortfolios = portfolio.type === "PMS"
+      const groupPortfolios = ["PMS", "ALTERNATIVES"].includes(portfolio.type)
         ? (await storage.getPortfolios(undefined, tenantId)).filter(p =>
-            p.type === "PMS" && buildPmsFundGroupKey(p) === buildPmsFundGroupKey(portfolio))
+            p.type === portfolio.type && buildPmsFundGroupKey(p) === buildPmsFundGroupKey(portfolio))
         : [];
       const snaps = (await Promise.all((groupPortfolios.length ? groupPortfolios : [portfolio])
         .map(p => storage.getSnapshotsByPortfolio(p.id)))).flat();
@@ -20539,9 +20569,7 @@ RULES:
     const groupIds = (await storage.getPortfolios(undefined, tenantId))
       .filter((candidate: any) =>
         candidate.type === portfolio.type
-        && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
-        && (candidate.entityId || "") === (portfolio.entityId || "")
-        && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase())
+        && buildPmsFundGroupKey(candidate) === buildPmsFundGroupKey(portfolio))
       .map((candidate: any) => candidate.id);
     const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
       (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id, tx))))
@@ -20744,7 +20772,7 @@ RULES:
       const groupPortfolios = (await storage.getPortfolios(undefined, tenantId))
         .filter((candidate: any) =>
           candidate.type === portfolio.type
-          && (portfolio.type === "PMS"
+          && (["PMS", "ALTERNATIVES"].includes(portfolio.type)
             ? buildPmsFundGroupKey(candidate) === buildPmsFundGroupKey(portfolio)
             : candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
               && (candidate.entityId || "") === (portfolio.entityId || "")
