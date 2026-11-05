@@ -1,4 +1,5 @@
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
+import { alternativeUnitCorrection } from "./alternative-unit-correction";
 import { reviewedGmrHolding } from "./reviewed-gmr-history";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
@@ -218,6 +219,7 @@ const requestSchema = z.object({
   expectedVersion: z.number().int().nonnegative(),
   reason: z.string().trim().min(3).max(1000),
   changes: z.record(z.unknown()),
+  unitsOnly: z.boolean().optional(),
 }).strict();
 
 const iiflOwnershipCorrectionShapeSchema = z.object({
@@ -893,6 +895,19 @@ export function registerHoldingCorrectionRoutes(app: Express) {
           return { conflict: true as const, version };
         }
          const before = applyHoldingCorrectionOverlay(source, history, family);
+         if (parsed.data.unitsOnly) {
+           if (family !== "equity_holding" || Object.keys(changes).length !== 1 || !("quantity" in changes)) {
+             throw new CorrectionInputError("A unit correction may only change the unit quantity.");
+           }
+           const [parent] = await tx.select({ type: portfolios.type })
+             .from(snapshots).innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
+             .where(and(eq(snapshots.id, source.snapshotId), eq(portfolios.tenantId, tenantId)));
+           if (parent?.type !== "ALTERNATIVES") {
+             throw new CorrectionInputError("Unit-only correction is available for Alternative investments.");
+           }
+           try { changes = alternativeUnitCorrection(before, changes.quantity); }
+           catch (error: any) { throw new CorrectionInputError(error.message); }
+         }
          if (family === "equity_holding") {
            const [parent] = await tx.select({ portfolio: portfolios }).from(snapshots)
              .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId)).where(eq(snapshots.id, source.snapshotId));

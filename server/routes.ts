@@ -5909,6 +5909,7 @@ export async function registerRoutes(
         let irr: number | null = null;
         let statedIrr: number | null = null;
         let paymentCount = 0;
+        let holdingId: string | null = null;
         let purchase = alternativePurchaseSummary([], alt.purchaseDate, null);
         let performance: Record<string, unknown> = {
           rateUnit: "fraction",
@@ -5925,7 +5926,9 @@ export async function registerRoutes(
         };
         if (latest) {
           latestValue = latest.totalValue || 0;
-          const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          const holdings = await overlayHoldingRead(req, tenantId, "equity_holding",
+            await storage.getHoldingsBySnapshot(latest.id));
+          holdingId = holdings.length === 1 ? holdings[0].id : null;
           purchase = alternativePurchaseSummary(isReviewedIrbPortfolio(alt, tenantId)
             ? holdings.map(row => projectReviewedIrbHolding(row, tenantId)) : holdings, alt.purchaseDate, latest.totalValue);
           // A reviewed full exit belongs in history, not the current holding statement.
@@ -5993,6 +5996,7 @@ export async function registerRoutes(
           entityName: alt.entityId ? (entityMap[alt.entityId] || null) : null,
           latestValue,
           holdingsCount,
+          holdingId,
           asOfDate,
           irr,
           statedIrr,

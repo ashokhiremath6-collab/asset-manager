@@ -27,6 +27,8 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
+import { AlternativeUnitsDialog } from "@/components/AlternativeUnitsDialog";
+import { ActionsMenu } from "@/components/ActionsMenu";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { combineAlternativePerformance, type AlternativePerformanceInput } from "@shared/alternative-performance";
 import type { AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
@@ -35,6 +37,7 @@ import { selectAlternativeSection } from "@shared/art-section";
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
   id: string;
+  holdingId: string | null;
   name: string;
   category: string | null;
   manager: string | null;
@@ -96,6 +99,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
 
   // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [correctUnitsAlt, setCorrectUnitsAlt] = useState<{ holdingId: string; name: string } | null>(null);
 
   // Edit entity dialog
   const [editEntityAlt, setEditEntityAlt] = useState<AltItem | null>(null);
@@ -606,6 +610,9 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
                 name: alt.name,
+                menuActions: alt.holdingId ? [
+                  { label: "Correct units", onClick: () => setCorrectUnitsAlt({ holdingId: alt.holdingId!, name: alt.name }) },
+                ] : [],
                 nameCaption: [
                   alt.statedIrr != null ? `${alt.performance?.reportedReturnLabel || "Statement-reported XIRR"}: ${alt.statedIrr.toFixed(2)}% (not independently verified)` : null,
                   alt.performance?.historyReviewNote ? "Calculated XIRR: based on recorded cash flows and entered dates." : null,
@@ -744,6 +751,17 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                            <span className="text-[11px] text-muted-foreground">Constituent source required</span>
+                          {alt.holdingId && (
+                            <ActionsMenu
+                              triggerLabel={`${alt.name} actions`}
+                              triggerTestId={`button-alternative-actions-${alt.id}`}
+                              items={[{
+                                label: "Correct units",
+                                onSelect: () => setCorrectUnitsAlt({ holdingId: alt.holdingId!, name: alt.name }),
+                                testId: `menuitem-correct-alternative-units-${alt.id}`,
+                              }]}
+                            />
+                          )}
                           <button
                             onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
@@ -786,6 +804,14 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {correctUnitsAlt && (
+        <AlternativeUnitsDialog
+          holdingId={correctUnitsAlt.holdingId}
+          name={correctUnitsAlt.name}
+          onClose={() => setCorrectUnitsAlt(null)}
+        />
       )}
 
       {/* Import Alternatives from Wealth Register — line selection */}

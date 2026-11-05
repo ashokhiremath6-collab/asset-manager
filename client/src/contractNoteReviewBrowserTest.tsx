@@ -9,6 +9,12 @@ import { ChevronHoldingsTable } from "./components/ChevronHoldingsTable";
 import "./index.css";
 import { fetchWithImportOwnerReview } from "./lib/import-owner-review";
 import PmsMoveToAlternativesDialog from "./components/PmsMoveToAlternativesDialog";
+import { AlternativeUnitsDialog } from "./components/AlternativeUnitsDialog";
+function UnitsHarness() {
+  const [open, setOpen] = useState(true);
+  return open ? <AlternativeUnitsDialog holdingId="fixture-aif" name="Example AIF" onClose={() => setOpen(false)} />
+    : <output>Dialog closed</output>;
+}
 function PmsMoveHarness() {
   const [open, setOpen] = useState(true);
   const [moved, setMoved] = useState(false);
@@ -39,7 +45,9 @@ function ImportRecognitionHarness() {
     }}>Read sample workbook</button>
     <output>{result}</output></main>;
 }
-const content = location.search.includes("pms-move")
+const content = location.search.includes("alternative-units")
+  ? <UnitsHarness />
+  : location.search.includes("pms-move")
   ? <PmsMoveHarness />
   : location.search.includes("recognition-review")
   ? <ImportRecognitionHarness />
