@@ -4,6 +4,12 @@ description: Imported row dates and percentages are not verified statement XIRRs
 ---
 An import snapshot date is not a source document's valuation date, and a stored percentage does not establish that the original file is in the vault.
 
+When investigating a missing uploaded statement, distinguish a retained document, a parsed review, and an applied valuation. A negative lookup in the valuation attachment store does not establish that no document was uploaded.
+
+**Why:** An Investec distribution PDF was retained in a separate AIF evidence store while the displayed investment still used its existing valuation. The initial statement-only search incorrectly implied the file was absent.
+
+**How to apply:** Search the investment's document channels and pending reviews before requesting another upload. Do not treat a document upload as an applied valuation, or a distribution notice as NAV evidence. An original encrypted PDF can differ byte-for-byte from a retained decrypted copy, so a failed hash match alone is not proof of absence.
+
 **Why:** A legacy MF Excel import preserved a row's return and valuation date but not the original file. Calling the snapshot date "Statement" wrongly implied a dated, accessible source document.
 
 **How to apply:** Label imported returns as unverified, preserve original column terminology when quoting source evidence, and distinguish source-row valuation dates from import snapshot dates. Do not show comparative return variance until methodology and periods are established as comparable.
