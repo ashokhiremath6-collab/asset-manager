@@ -50,7 +50,10 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
       const nativeClassification = routePath === "/api/fixed-income/import-confirm" && field === "instrumentType";
       const options = nativeClassification ? [...FI_INSTRUMENT_TYPES]
         : [...new Set(rows.map(row => text(row[field])).filter(Boolean))];
-      if (!options.length || options.includes(source)) continue;
+      // A new or empty workspace has no saved labels to suggest. An unfamiliar
+      // category still belongs in review; do not silently accept it or invent
+      // a replacement. Existing native validators retain the final say.
+      if ((!options.length && !labelFields.includes(field)) || options.includes(source)) continue;
       // Deterministic casing/punctuation differences need no approval.
       const exact = options.filter(value => importNamesEqual(source, value));
       if (exact.length === 1 && !identifier) { node[field] = exact[0]; continue; }
@@ -71,7 +74,8 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
           ? "This identifier differs from saved evidence for a similarly named item. Confirm the source as distinct, or correct the extracted identifier after checking the document. This does not merge investments."
           : nativeClassification ? "Choose which fixed-income category this document label belongs to. Use OTHER if none fits; the app will not silently guess a different classification."
           : names ? "This heading may refer to an existing investment. Select its saved heading, or keep the document's heading as distinct. Normal update and duplicate checks still apply."
-            : "This classification is unfamiliar here. Choose an existing label or explicitly retain the document's label. No investment is moved to another asset class.",
+            : options.length ? "This classification is unfamiliar here. Choose an existing label or explicitly retain the document's label. No investment is moved to another asset class."
+              : "No saved classification is available to suggest. Confirm the document's label; the usual validation still applies and this does not move an investment to another asset class.",
         choices: [...values].map(([id, label]) => ({ id, label })),
       });
       edits.set(key, { row: node, field, values });

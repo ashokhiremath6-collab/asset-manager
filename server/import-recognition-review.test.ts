@@ -58,6 +58,18 @@ test("unfamiliar fixed-income types are explicitly mapped, never silently guesse
     .apply({ "holdings[0].instrumentType": "__keep" }), /displayed/);
 });
 
+test("unfamiliar categories are reviewable even without a saved label directory", () => {
+  const body = { rows: [{ category: "New report heading", currentValue: 500 }] };
+  const plan = planRecognitionReview(body, []);
+  assert.equal(plan.issues.length, 1);
+  assert.equal(plan.issues[0].allowKeep, true);
+  assert.equal(plan.issues[0].choices.length, 0);
+  assert.throws(() => plan.apply({}), /Review every/);
+  assert.deepEqual(plan.apply({ [plan.issues[0].key]: "__keep" }).body, body);
+  assert.equal(plan.apply({ [plan.issues[0].key]: "__keep" }).evidence[0].before, "New report heading");
+  assert.equal(plan.apply({ [plan.issues[0].key]: "__keep" }).evidence[0].after, "New report heading");
+});
+
 test("ten native confirmation routes accept reviewed recognition before writing and reject stale, foreign or replayed decisions", async () => {
   const paths = ["/api/snapshots/confirm", "/api/snapshots/confirm-wealth-register", "/api/alternatives/confirm-wealth-register",
     "/api/pms/confirm-wealth-register", "/api/mutual-funds/bulk-confirm", "/api/private-investments/bulk-create",
