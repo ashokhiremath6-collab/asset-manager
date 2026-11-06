@@ -133,9 +133,9 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
             return p?.name;
           }) : undefined;
           const { parsePmsStatement } = await import("./screenshot-parser");
-          parsed = await parsePmsStatement(req.file.buffer, original.mimeType, original.fileName, expected);
-          if (original.kind === "ALTERNATIVES")
-            parsed = (await import("./alternative-statement-review")).alternativeStatementReview(parsed);
+          parsed = original.kind === "ALTERNATIVES"
+            ? await (await import("./alternative-statement-parser")).parseAlternativeStatement(req.file.buffer, original.mimeType, original.fileName, expected)
+            : await parsePmsStatement(req.file.buffer, original.mimeType, original.fileName, expected);
           issues = Array.isArray(parsed.errors) ? parsed.errors : [];
           if (!parsed.asOfDate || parsed.currentValue == null)
             issues.push("The date or closing value needs your input. Review these essential fields against the original report before applying.");

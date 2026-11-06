@@ -8386,10 +8386,10 @@ export async function registerRoutes(
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parsePmsStatement } = await import("./screenshot-parser");
       const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
-      const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
-      const reviewed = portfolio.type === "ALTERNATIVES"
-        ? (await import("./alternative-statement-review")).alternativeStatementReview(result)
-        : result;
+      const result = portfolio.type === "ALTERNATIVES"
+        ? await (await import("./alternative-statement-parser")).parseAlternativeStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName)
+        : await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
+      const reviewed = result;
       if (draft) await withTenantDbContext(getUserId(req), tenantId, async tx => {
         const current = await getImportDraft(tx, tenantId, draft.id, true);
         if (current.version === draft.version && current.status !== "APPLIED")
@@ -8546,7 +8546,19 @@ export async function registerRoutes(
         const pmsCapital = portfolio.type === "PMS"
           ? await preservePmsInitialCapital(tx, tenantId, portfolio, capitalEvidence ? capitalEvidence.initialInvestment : invested)
           : null;
-        const initialCapital = pmsCapital ? pmsCapital.investedCapital : invested;
+        let initialCapital = pmsCapital ? pmsCapital.investedCapital : invested;
+        // A valuation-only Alternative report does not erase saved purchase cost.
+        if (portfolio.type === "ALTERNATIVES" && initialCapital == null) {
+          const prior = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+          const latest = [...prior].sort((a, b) =>
+            parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate) ||
+            new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0];
+          if (latest) {
+            const holdings = await overlayHoldingRows(tx, tenantId, "equity_holding",
+              await storage.getHoldingsBySnapshot(latest.id, tx));
+            if (holdings.length === 1) initialCapital = holdings[0].purchaseValue ?? null;
+          }
+        }
         const continuity = portfolio.type === "PMS" ? await reviewPmsContinuity(tx, {
           statementEvidence: capitalEvidence,
           tenantId, actorId: getUserId(req), scope: portfolio, asOfDate, currentValue, rSI,
