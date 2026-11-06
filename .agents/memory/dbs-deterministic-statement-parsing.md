@@ -5,6 +5,12 @@ description: Trust-boundary rules for supported DBS Consolidated Investment Stat
 
 Supported DBS statement layouts must be parsed locally from positioned PDF text before any AI extraction. Once the layout is recognized, incomplete parsing is a no-staging error and must never fall back to AI.
 
+Readable unfamiliar security movements may retain an unresolved classification for interactive review when the printed code, dates, quantity and description are complete. They must remain review-only, without inferred cash flows.
+
+**Why:** A securities exchange can include an outgoing fund code absent from closing holdings; rejecting that classification prevented an otherwise complete monthly statement from reaching review.
+
+**How to apply:** Distinguish missing essential row data from an unknown economic interpretation. Keep all physical legs and existing reconciliation guards; do not infer a purchase, sale or cash payment from “Securities exchange.”
+
 **Why:** The PDFs are readable, but model structuring caused multi-minute timeouts. More importantly, a second extraction must not be allowed to mask a missing holding, transaction, subtotal, balance, or physical cash/security leg.
 
 **How to apply:** Account for every eligible positioned row, match parsed reporting-currency coverage to printed classification subtotals, reproduce printed cash balances, preserve separate physical legs and sold-to-zero classifications, and reject layout drift or ambiguous fund types. Use AI only for genuinely unrecognized layouts. Never commit a private statement as a fixture; use sanitized positioned-page regressions.

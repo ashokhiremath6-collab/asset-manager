@@ -510,10 +510,13 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     // A printed stock split changes share count without a settlement amount.
     // A redemption can print a security quantity before its settlement is
     // priced. Preserve its quantity but never turn its missing amount into zero.
-    if (!cash && (!classification || !securityCode || !securityName || !(quantity > 0) ||
+    // An unfamiliar movement can refer to an exited code absent from closing
+    // holdings. Preserve it for the existing interactive review rather than
+    // rejecting a fully readable statement or guessing its classification.
+    if (!cash && ((!classification && reviewedAction !== "REVIEW") || !securityCode || !securityName || !(quantity > 0) ||
       (amount === null && reviewedAction !== "SPLIT" && reviewedAction !== "REDEMPTION" && reviewedAction !== "REVIEW"))) {
       const missing = [
-        !classification && "classification", !securityCode && "security code",
+        !classification && reviewedAction !== "REVIEW" && "classification", !securityCode && "security code",
         !securityName && "security name", !(quantity > 0) && "quantity",
         amount === null && reviewedAction !== "SPLIT" && reviewedAction !== "REDEMPTION" && reviewedAction !== "REVIEW" && "settlement amount",
       ].filter(Boolean).join(", ");
