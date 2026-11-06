@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { dbsExchangePeer, dbsExchangeReviewError } from "@shared/dbs-exchange-review";
 import { boundedPoolQuery } from "./bounded-pool-query";
 import { loadTenantImportOwnerAliases } from "./import-owner-associations";
 import { loadImportOwnerDiagnostics } from "./import-owner-diagnostics";
@@ -522,14 +523,19 @@ function reviewedDbsTransactionRows(rows: any[], clarifications: Record<string, 
     if (!dbsReviewMovements(row).includes(movement)) return row;
     const amount = row.printedAmount;
     const cash = row.legKind === "CASH";
-    const noncash = movement === "DELIVERY_IN";
+    const exchange = movement === "EXCHANGE_IN" || movement === "EXCHANGE_OUT";
+    const peer = exchange ? dbsExchangePeer(row, rows) : null;
+    const noncash = movement === "DELIVERY_IN" || exchange;
     return {
       ...row, action: movement,
+      classification: row.classification || peer?.classification || null,
       signedCashAmount: noncash || row.pendingAfterClose ? null : cash ? (row.nativeCredit != null ? Math.abs(row.nativeCredit) : -Math.abs(row.nativeDebit))
         : amount == null ? null : movement === "BUY" ? -Math.abs(amount) : Math.abs(amount),
       settlementStatus: noncash ? "NONCASH" : row.pendingAfterClose ? "PENDING"
         : !cash && amount == null ? "UNPRICED" : "SETTLED",
-      warnings: noncash
+      warnings: exchange
+        ? ["Reviewed non-cash fund exchange; no cash flow or transferred cost basis inferred."]
+        : noncash
         ? [...row.warnings, "Cashless share delivery; cost basis and return remain unavailable until evidenced."]
         : !cash && amount == null
         ? [...row.warnings, "No printed monetary settlement; return cash flow remains unavailable."]
@@ -539,7 +545,7 @@ function reviewedDbsTransactionRows(rows: any[], clarifications: Record<string, 
 }
 
 function dbsReviewMovements(row: any): string[] {
-  if (row.legKind !== "CASH") return ["BUY", "SELL", "REDEMPTION", "DELIVERY_IN"];
+  if (row.legKind !== "CASH") return ["BUY", "SELL", "REDEMPTION", "DELIVERY_IN", "EXCHANGE_IN", "EXCHANGE_OUT"];
   return row.nativeCredit != null
     ? ["CASH_TRANSFER_IN", "DIVIDEND", "INTEREST", "FX_IN", "REDEMPTION"]
     : ["CASH_TRANSFER_OUT", "FEE", "FX_OUT", "BUY"];
@@ -7226,6 +7232,10 @@ export async function registerRoutes(
     if (baselineError) { res.status(400).json({ message: baselineError }); return; }
     const selections = entitySelections && typeof entitySelections === "object" ? entitySelections as Record<string, unknown> : {};
     const clarifications = settlementClarifications && typeof settlementClarifications === "object" ? settlementClarifications as Record<string, unknown> : {};
+    const exchangeError = dbsExchangeReviewError(
+      (validation.session.result.transactionEvents || []).filter(row => validation.selectedTransactionRowIds.includes(row.canonicalRowId)),
+      clarifications);
+    if (exchangeError) { res.status(400).json({ message: exchangeError }); return; }
     const selectedReviewedRows = (validation.session.result.transactionEvents || []).filter(row =>
       validation.selectedTransactionRowIds.includes(row.canonicalRowId) && row.settlementStatus === "NEEDS_ACTION");
     if (selectedReviewedRows.some(row =>
@@ -7315,8 +7325,19 @@ export async function registerRoutes(
       const groups = validation.session.result.groups;
       const selectedSet = new Set(validation.selectedGroupKeys);
       const selectedTransactionSet = new Set(validation.selectedTransactionRowIds);
-      const selectedTransactions = (validation.session.result.transactionEvents || [])
+      let selectedTransactions = (validation.session.result.transactionEvents || [])
         .filter((row: any) => selectedTransactionSet.has(row.canonicalRowId));
+      const exchangeClarifications = settlementClarifications && typeof settlementClarifications === "object"
+        ? settlementClarifications as Record<string, any> : {};
+      const exchangeError = dbsExchangeReviewError(selectedTransactions, exchangeClarifications);
+      if (exchangeError) { res.status(400).json({ message: exchangeError }); return; }
+      // Retain NEEDS_ACTION until the normal review checks pass, but include an
+      // approved outgoing code absent from closing holdings in the same group.
+      selectedTransactions = selectedTransactions.map(row => ({
+        ...row, classification: row.classification ||
+          (["EXCHANGE_IN", "EXCHANGE_OUT"].includes(exchangeClarifications[row.canonicalRowId]?.movement)
+            ? dbsExchangePeer(row, selectedTransactions)?.classification : null),
+      }));
       const selectedClassifications = new Set(groups
         .filter((group: any) => selectedSet.has(group.groupKey))
         .map((group: any) => String(group.classification || "").trim().toLowerCase()));
@@ -7485,12 +7506,12 @@ export async function registerRoutes(
           fxRates: dbsFxRates,
           reconciliationTransactions: dbsReconciliationTransactionsForGroup(
             group,
-            reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], reviewedClarifications),
+              reviewedDbsTransactionRows(selectedTransactions, reviewedClarifications),
             selectedTransactionSet,
           ),
           transactions: dbsPersistenceTransactionsForGroup(
             group,
-            reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], reviewedClarifications),
+              reviewedDbsTransactionRows(selectedTransactions, reviewedClarifications),
             selectedTransactionSet,
           ),
         });

@@ -116,22 +116,42 @@ const settlementRouteTest = async () => {
     return originalFetch(input, init);
   }) as typeof fetch;
   try {
-    for (const kind of ["pending", "unpriced", "unclear"] as const) {
+    for (const kind of ["pending", "unpriced", "unclear", "exchange"] as const) {
+      const pages = dbsSettlementPages(kind === "exchange" ? "unclear" : kind);
+      if (kind === "exchange") {
+        const lines = pages[0].lines;
+        const detail = lines.find(row => row.items.some(item => item.text === "652008888"))!;
+        detail.items = detail.items.filter(item => item.text !== "75.00");
+        detail.items.find(item => item.text === "Note Event")!.text = "Securities exchange";
+        detail.items.find(item => item.text === "652008888")!.text = "652009990";
+        detail.line = detail.items.map(item => item.text).join(" ");
+        for (const y of [730, 710]) {
+          const row = structuredClone(lines.find(row => row.y === y)!);
+          row.y -= 50;
+          for (const item of row.items) {
+            if (item.text === "US0000000001") item.text = "OLD SW(C)";
+            if (item.text === "Synthetic Security") item.text = "Synthetic Old Fund";
+          }
+          row.line = row.items.map(item => item.text).join(" ");
+          lines.push(row);
+        }
+        lines.sort((a, b) => b.y - a.y);
+      }
       const form = new FormData();
-      form.append("file", new Blob([new Uint8Array(dbsPdf(dbsSettlementPages(kind)))], { type: "application/pdf" }), `${kind}-synthetic.pdf`);
+      form.append("file", new Blob([new Uint8Array(dbsPdf(pages))], { type: "application/pdf" }), `${kind}-synthetic.pdf`);
       const response = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
       assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
       const preview = await response.json();
-      assert.equal(preview.transactionEvents.length, 1);
+      assert.equal(preview.transactionEvents.length, kind === "exchange" ? 2 : 1);
       const event = preview.transactionEvents[0];
-      assert.equal(event.settlementStatus, kind === "pending" ? "PENDING" : kind === "unclear" ? "NEEDS_ACTION" : "UNPRICED");
+      assert.equal(event.settlementStatus, kind === "pending" ? "PENDING" : kind === "unclear" || kind === "exchange" ? "NEEDS_ACTION" : "UNPRICED");
       assert.equal(event.signedCashAmount, null);
       const selectedGroups = preview.groups.map((group: any) => group.groupKey);
       const entitySelections = Object.fromEntries(selectedGroups.map(key => [key, entityId]));
       const selection = {
         parseSessionId: preview.parseSessionId,
         selectedGroups,
-        selectedTransactionRowIds: [event.canonicalRowId],
+        selectedTransactionRowIds: preview.transactionEvents.map((row: any) => row.canonicalRowId),
         entitySelections,
       };
       const post = (route: string, body: object) => fetch(`${base}/api/snapshots/${route}-wealth-register`, {
@@ -139,7 +159,14 @@ const settlementRouteTest = async () => {
       });
       const unclearClarification = kind === "unclear"
         ? { [event.canonicalRowId]: { movement: "DELIVERY_IN", note: "The knock-in delivered shares instead of a cash purchase." } }
-        : {};
+        : kind === "exchange" ? Object.fromEntries(preview.transactionEvents.map((row: any, index: number) =>
+          [row.canonicalRowId, { movement: index === 0 ? "EXCHANGE_IN" : "EXCHANGE_OUT", note: "Reviewed paired cashless fund conversion." }])) : {};
+      if (kind === "exchange") {
+        const incomplete = await post("recheck", { ...selection, settlementClarifications: unclearClarification,
+          selectedTransactionRowIds: [event.canonicalRowId] });
+        assert.equal(incomplete.status, 400);
+        assert.match((await incomplete.json()).message, /both exchange legs/);
+      }
       if (kind === "unclear") {
         const unresolved = await post("recheck", selection);
         assert.equal(unresolved.status, 400);
@@ -174,7 +201,14 @@ const settlementRouteTest = async () => {
       assert.equal(row.signedCashAmount, null);
       assert.equal(row.amount, null);
       if (kind === "pending") assert.equal(row.nativeCredit, 50);
-      assert.equal(row.evidenceJson?.settlementStatus, kind === "unclear" ? "NONCASH" : event.settlementStatus);
+      assert.equal(row.evidenceJson?.settlementStatus, kind === "unclear" || kind === "exchange" ? "NONCASH" : event.settlementStatus);
+      if (kind === "exchange") {
+        const legs = persisted.filter(row => preview.transactionEvents.some((event: any) => event.rowFingerprint === row.rowFingerprint));
+        assert.equal(legs.length, 2);
+        assert.deepEqual(legs.map(row => row.action).sort(), ["EXCHANGE_IN", "EXCHANGE_OUT"]);
+        assert.equal(legs[0].linkedEventId, legs[1].linkedEventId);
+        assert.ok(legs.every(row => row.amount == null && row.signedCashAmount == null));
+      }
       if (kind === "unpriced") assert.equal(row.evidenceJson?.settlementClarification.outcome, "delivery");
       if (kind === "unclear") assert.equal(row.evidenceJson?.settlementClarification.movement, "DELIVERY_IN");
     }

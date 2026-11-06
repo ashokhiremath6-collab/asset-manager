@@ -11,6 +11,12 @@ Readable unfamiliar security movements may retain an unresolved classification f
 
 **How to apply:** Distinguish missing essential row data from an unknown economic interpretation. Keep all physical legs and existing reconciliation guards; do not infer a purchase, sale or cash payment from “Securities exchange.”
 
+Treat a confirmed securities exchange as a paired non-cash movement, not a cash purchase/sale or a knock-in.
+
+**Why:** The DBS Pictet cash/accumulation-class conversion prints two security legs but no settlement amount. Generic purchase/sale review options misstate that evidence.
+
+**How to apply:** Require both same-reference, same-date and same-currency legs with explicit opposite directions. A closing-leg classification may carry to its reviewed outgoing counterpart, but do not invent cash or transferred tax cost.
+
 **Why:** The PDFs are readable, but model structuring caused multi-minute timeouts. More importantly, a second extraction must not be allowed to mask a missing holding, transaction, subtotal, balance, or physical cash/security leg.
 
 **How to apply:** Account for every eligible positioned row, match parsed reporting-currency coverage to printed classification subtotals, reproduce printed cash balances, preserve separate physical legs and sold-to-zero classifications, and reject layout drift or ambiguous fund types. Use AI only for genuinely unrecognized layouts. Never commit a private statement as a fixture; use sanitized positioned-page regressions.

@@ -1,4 +1,5 @@
 import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
+import { dbsExchangePeer } from "@shared/dbs-exchange-review";
 import { submitWithDiscrepancyReview } from "@/lib/report-discrepancy-submit";
 import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1092,7 +1093,16 @@ export default function ForeignStocks() {
                               value={wealthSettlementClarifications[row.canonicalRowId]?.movement || ""}
                               onChange={event => {
                                 const movement = event.target.value;
-                                setWealthSettlementClarifications(current => ({ ...current, [row.canonicalRowId]: { ...current[row.canonicalRowId], movement, note: current[row.canonicalRowId]?.note || "" } }));
+                                const peer = dbsExchangePeer(row, wealthParsed.transactionEvents);
+                                const exchange = ["EXCHANGE_IN", "EXCHANGE_OUT"].includes(movement) && peer;
+                                setWealthSettlementClarifications(current => ({ ...current,
+                                  [row.canonicalRowId]: { ...current[row.canonicalRowId], movement,
+                                    note: exchange ? `Confirmed non-cash exchange with ${peer.securityCode}; reference ${row.reference}.` : current[row.canonicalRowId]?.note || "" },
+                                  ...(exchange ? { [peer.canonicalRowId]: { ...current[peer.canonicalRowId],
+                                    movement: movement === "EXCHANGE_IN" ? "EXCHANGE_OUT" : "EXCHANGE_IN",
+                                    note: `Confirmed non-cash exchange with ${row.securityCode}; reference ${row.reference}.` } } : {}),
+                                }));
+                                if (exchange) setWealthTransactionSelections(current => new Set([...current, row.canonicalRowId, peer.canonicalRowId]));
                                 invalidateWealthReconciliation();
                               }}>
                               <option value="">Choose the documented movement</option>
@@ -1106,8 +1116,15 @@ export default function ForeignStocks() {
                                 <option value="SELL">Units sold</option>
                                 <option value="REDEMPTION">Note terminated / redemption</option>
                                 <option value="DELIVERY_IN">Shares delivered by knock-in (no cash purchase)</option>
+                                {dbsExchangePeer(row, wealthParsed.transactionEvents) && <>
+                                  <option value="EXCHANGE_OUT">Fund exchange — outgoing units (no cash)</option>
+                                  <option value="EXCHANGE_IN">Fund exchange — incoming units (no cash)</option>
+                                </>}
                               </>}
                             </select>}
+                            {["EXCHANGE_IN", "EXCHANGE_OUT"].includes(wealthSettlementClarifications[row.canonicalRowId]?.movement || "") && <span className="block mb-2">
+                              Both same-reference exchange legs are linked. The other leg has the opposite direction. No cash payment or cost transfer is created.
+                            </span>}
                             {row.settlementStatus === "UNPRICED" && <>
                             <select className="w-full rounded border bg-background p-1" aria-label={`Settlement outcome for ${row.securityName}`}
                               value={wealthSettlementClarifications[row.canonicalRowId]?.outcome || ""}

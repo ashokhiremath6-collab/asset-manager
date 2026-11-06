@@ -3,7 +3,7 @@ import { dbsSecurityIdentifiers } from "./dbs-statement-identifiers";
 
 export const LRS_ACTIONS = [
   "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE",
-  "CASH_TRANSFER_IN", "CASH_TRANSFER_OUT", "FX_IN", "FX_OUT", "SPLIT", "REVIEW", "DELIVERY_IN",
+  "CASH_TRANSFER_IN", "CASH_TRANSFER_OUT", "FX_IN", "FX_OUT", "SPLIT", "REVIEW", "DELIVERY_IN", "EXCHANGE_IN", "EXCHANGE_OUT",
 ] as const;
 
 export type LrsAction = typeof LRS_ACTIONS[number];
@@ -128,20 +128,21 @@ export function normalizeDbsLrsTransactions(
     const amount = finite(input.amount);
     const settlementStatus = clean(input.settlementStatus).toUpperCase() || "SETTLED";
     if (!["SETTLED", "PENDING", "UNPRICED", "NEEDS_ACTION", "NONCASH"].includes(settlementStatus) ||
+        (["EXCHANGE_IN", "EXCHANGE_OUT"].includes(action) && settlementStatus !== "NONCASH") ||
         (settlementStatus === "PENDING" && (input.pendingAfterClose !== true ||
           (legKind === "CASH" ? (debit === null) === (credit === null)
             : legKind !== "SECURITY" || !["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(action) ||
               debit !== null || credit !== null ||
               (action !== "REDEMPTION" && !(amount !== null && amount > 0))))) ||
         (settlementStatus === "NEEDS_ACTION" && action !== "REVIEW") ||
-        (settlementStatus === "NONCASH" && (legKind !== "SECURITY" || action !== "DELIVERY_IN" || amount !== null || debit !== null || credit !== null)) ||
+        (settlementStatus === "NONCASH" && (legKind !== "SECURITY" || !["DELIVERY_IN", "EXCHANGE_IN", "EXCHANGE_OUT"].includes(action) || amount !== null || debit !== null || credit !== null)) ||
         (settlementStatus === "UNPRICED" && (legKind !== "SECURITY" || action !== "REDEMPTION" || amount !== null || debit !== null || credit !== null)) ||
         (settlementStatus === "SETTLED" && legKind === "SECURITY" && action !== "SPLIT" && amount === null && debit === null && credit === null)) {
       errors.push(`Transaction row ${index + 1} has inconsistent settlement evidence.`);
       return;
     }
     const quantity = finite(input.quantity) ?? 0;
-    const quantityAction = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "REVIEW", "DELIVERY_IN"].includes(action);
+    const quantityAction = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "REVIEW", "DELIVERY_IN", "EXCHANGE_IN", "EXCHANGE_OUT"].includes(action);
     if (legKind === "SECURITY" && quantityAction && (action === "SPLIT" ? quantity === 0 : !(quantity > 0))) {
       errors.push(`Transaction row ${index + 1} requires a ${action === "SPLIT" ? "nonzero signed" : "positive"} quantity.`);
       return;
@@ -244,7 +245,7 @@ export function reconcileLrsHoldings(
       .reduce((sum, row) => sum + (
         row.action === "BUY" || row.action === "SUBSCRIPTION" ? row.quantity :
         row.action === "SELL" || row.action === "REDEMPTION" ? -row.quantity :
-         row.action === "SPLIT" || row.action === "DELIVERY_IN" ? row.quantity : 0
+         row.action === "SPLIT" || row.action === "DELIVERY_IN" || row.action === "EXCHANGE_IN" ? row.quantity : row.action === "EXCHANGE_OUT" ? -row.quantity : 0
       ), 0);
     const difference = open + movement - close;
     return { identity: key, opening: open, movement, closing: close, difference, reconciled: Math.abs(difference) <= Math.max(1e-6, Math.abs(close) * 1e-5) };
@@ -253,7 +254,7 @@ export function reconcileLrsHoldings(
   // never disappear from the balance equation.
   const unmatched = rows.filter(row => row.legKind === "SECURITY" && row.settlementStatus !== "PENDING" &&
     !keys.has(keyFor(row.securityCode, row.securityName)) &&
-    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"].includes(row.action));
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "EXCHANGE_IN", "EXCHANGE_OUT"].includes(row.action));
   const exceptions = instruments.filter(row => !row.reconciled).map(row =>
     `${row.identity}: opening ${row.opening}, selected movement ${row.movement}, closing ${row.closing}, difference ${row.difference}.`);
   if ([...opening, ...closing].some(holding => {
@@ -262,7 +263,7 @@ export function reconcileLrsHoldings(
   })) exceptions.push("A holding has missing or conflicting printed security identifiers; its identity requires review.");
   const needsCodeAlias = [...opening, ...closing, ...rows.filter(row =>
     row.legKind === "SECURITY" && row.settlementStatus !== "PENDING" &&
-    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DELIVERY_IN"].includes(row.action))];
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DELIVERY_IN", "EXCHANGE_IN", "EXCHANGE_OUT"].includes(row.action))];
   if (needsCodeAlias.some(row => {
     const ids = dbsSecurityIdentifiers(row);
     return !ids.isin && !!ids.code && (codeIsins.get(ids.code)?.size || 0) > 1;
