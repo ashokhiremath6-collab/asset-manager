@@ -1,5 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -28,6 +28,7 @@ import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
 import { AlternativeUnitsDialog } from "@/components/AlternativeUnitsDialog";
+import { AlternativeDocumentHistory, AlternativeDocumentReview } from "@/components/AlternativeDocumentReview";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { combineAlternativePerformance, type AlternativePerformanceInput } from "@shared/alternative-performance";
@@ -107,6 +108,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
 
   // Upload statement dialog
   const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
+  const [statementDraftId, setStatementDraftId] = useState<string | undefined>(undefined);
   const [chooseValuationFund, setChooseValuationFund] = useState(false);
   const [cashFlowTargetId, setCashFlowTargetId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("transaction"));
 
@@ -438,6 +440,16 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         requestedTargetId={cashFlowTargetId}
         onRequestHandled={() => setCashFlowTargetId(null)}
       />
+
+      {!isArt && <AlternativeDocumentHistory onResume={document => {
+        const investment = (altList || []).find(item => item.id === document.portfolioId);
+        setStatementAlt(investment || {
+          id: document.portfolioId,
+          name: document.portfolioName,
+          currency: "INR",
+        } as AltItem);
+        setStatementDraftId(document.draftId);
+      }} />}
 
       <AlternativesHistoryPanel scopeLabel={globalEntityFilter.label}
         matches={name => globalEntityFilter.matchesName(name) && (entityFilter === "all" || entityFilter === name)} />
@@ -900,7 +912,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Choose an alternative investment</DialogTitle></DialogHeader>
           <div className="max-h-80 overflow-y-auto space-y-2">
-            {filtered.map(alt => <Button key={alt.id} variant="outline" className="w-full h-auto whitespace-normal justify-start text-left" onClick={() => { setChooseValuationFund(false); setStatementAlt(alt); }}>
+            {filtered.map(alt => <Button key={alt.id} variant="outline" className="w-full h-auto whitespace-normal justify-start text-left" onClick={() => { setChooseValuationFund(false); setStatementDraftId(undefined); setStatementAlt(alt); }}>
               {alt.name}{alt.entityName ? ` — ${alt.entityName}` : ""}
             </Button>)}
           </div>
@@ -908,7 +920,8 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
       </Dialog>
       <UploadStatementDialog
         alt={statementAlt}
-        onClose={() => setStatementAlt(null)}
+        draftId={statementDraftId}
+        onClose={() => { setStatementAlt(null); setStatementDraftId(undefined); }}
       />
 
       {/* Edit Entity Dialog */}
@@ -1265,182 +1278,24 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
 
 // ─── Upload Statement Dialog ──────────────────────────────────────────────────
 // Reuses the PMS statement parse + save routes (they accept ALTERNATIVES portfolios).
-export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id" | "name" | "currency"> | null; onClose: () => void }) {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const [parsing, setParsing] = useState(false);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", rSI: "" });
-
-  const sym = !alt ? "₹" : alt.currency === "USD" ? "$" : alt.currency === "EUR" ? "€" : alt.currency === "GBP" ? "£" : "₹";
-
-  const reset = () => {
-    setFileName(null);
-    setUploadedFile(null);
-    setParsing(false);
-    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", rSI: "" });
-  };
-
-  const handleClose = () => { onClose(); reset(); };
-
-  const handleFile = async (file: File | undefined | null) => {
-    if (!file || !alt) return;
-    setFileName(file.name);
-    setUploadedFile(file);
-    setParsing(true);
-    try {
-      const r = await api.parsePmsStatement(alt.id, file);
-      setForm({
-        asOfDate: r.asOfDate || "",
-        invested: r.invested != null ? String(r.invested) : "",
-        currentValue: r.currentValue != null ? String(r.currentValue) : "",
-        irrPct: r.irrPct != null ? String(r.irrPct) : "",
-        rSI: r.rSI != null ? String(r.rSI) : "",
-      });
-      if (r.errors?.length) {
-        toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
-      } else {
-        toast({ title: "Extracted", description: "Review the figures below, then save." });
-      }
-    } catch (err: any) {
-      toast({ title: "Could not read statement", description: err.message, variant: "destructive" });
-    } finally {
-      setParsing(false);
-    }
-  };
-
-  const saveMutation = useMutation({
-    mutationFn: () => api.addPmsStatement(alt!.id, {
-      asOfDate: assetDateToIso(form.asOfDate)!,
-      invested: form.invested === "" ? null : Number(form.invested),
-      currentValue: Number(form.currentValue),
-      irrPct: form.irrPct === "" ? null : Number(form.irrPct),
-      rSI: form.rSI === "" ? null : Number(form.rSI),
-      file: uploadedFile,
-    }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
-      queryClient.invalidateQueries({ queryKey: ["pms-statements", alt?.id] });
-      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", alt?.id] });
-      queryClient.invalidateQueries({ predicate: (q) => {
-        const k = q.queryKey?.[0];
-        return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("dashboard"));
-      }});
-      toast({ title: "Statement saved", description: `${alt?.name} updated.` });
-      handleClose();
-    },
-    onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
-  });
-
-  const canSave = form.currentValue.trim() !== "" && Number.isFinite(Number(form.currentValue)) && Number(form.currentValue) >= 0
-    && (form.invested === "" || (Number.isFinite(Number(form.invested)) && Number(form.invested) >= 0))
-    && (form.irrPct === "" || Number.isFinite(Number(form.irrPct)))
-    && !!assetDateToIso(form.asOfDate) && !parsing;
-
+export function UploadStatementDialog({
+  alt,
+  onClose,
+  draftId,
+}: {
+  alt: Pick<AltItem, "id" | "name" | "currency"> | null;
+  onClose: () => void;
+  draftId?: string;
+}) {
+  const [open, setOpen] = useState(!!alt || !!draftId);
+  useEffect(() => setOpen(!!alt || !!draftId), [alt, draftId]);
   return (
-    <Dialog open={!!alt} onOpenChange={open => { if (!open) handleClose(); }}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Update valuation — {alt?.name}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <p className="text-xs text-muted-foreground">
-            Enter the dated valuation manually, or upload a statement PDF or screenshot to extract the figures. Review before saving; no upload is required for manual entry.
-          </p>
-
-          <label
-            className="flex flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-4 py-6 text-center cursor-pointer hover:bg-muted/50 transition-colors"
-            data-testid="dropzone-alternative-statement"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); handleFile(e.dataTransfer.files?.[0]); }}
-          >
-            <input
-              type="file"
-              accept=".pdf,image/*"
-              className="hidden"
-              data-testid="input-alternative-statement-file"
-              onChange={(e) => handleFile(e.target.files?.[0])}
-            />
-            {parsing
-              ? <><Loader2 className="size-5 animate-spin text-muted-foreground mb-1" /><span className="text-sm text-muted-foreground">Reading statement…</span></>
-              : <><Upload className="size-5 text-muted-foreground mb-1" /><span className="text-sm font-medium">{fileName ? fileName : "Drop statement or click to upload"}</span><span className="text-[11px] text-muted-foreground">PDF, PNG or JPG</span></>
-            }
-          </label>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="alt-stmt-asofdate">Statement date</Label>
-              <Input
-                id="alt-stmt-asofdate"
-                type="text"
-                placeholder="DD-MM-YY"
-                value={assetDateInputValue(form.asOfDate)}
-                onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
-                data-testid="input-alt-stmt-asofdate"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs" htmlFor="alt-stmt-invested">Invested / purchase cost ({sym})</Label>
-              <Input
-                id="alt-stmt-invested"
-                inputMode="decimal"
-                placeholder="Not extracted"
-                value={form.invested}
-                onChange={(e) => setForm({ ...form, invested: e.target.value })}
-                data-testid="input-alt-stmt-invested"
-              />
-              {form.invested !== "" && Number.isFinite(Number(form.invested)) && (
-                <p className="text-xs text-muted-foreground" data-testid="alt-stmt-invested-formatted">{sym}{Number(form.invested).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</p>
-              )}
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs" htmlFor="alt-stmt-current">Current value ({sym})</Label>
-              <Input
-                id="alt-stmt-current"
-                inputMode="decimal"
-                placeholder="0"
-                value={form.currentValue}
-                onChange={(e) => setForm({ ...form, currentValue: e.target.value })}
-                data-testid="input-alt-stmt-current"
-              />
-              {form.currentValue !== "" && Number.isFinite(Number(form.currentValue)) && (
-                <p className="text-xs text-muted-foreground" data-testid="alt-stmt-current-formatted">{sym}{Number(form.currentValue).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</p>
-              )}
-            </div>
-            <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="alt-stmt-irr">Stated XIRR (%)</Label>
-              <Input
-                id="alt-stmt-irr"
-                inputMode="decimal"
-                placeholder="e.g. 14.5"
-                value={form.irrPct}
-                onChange={(e) => setForm({ ...form, irrPct: e.target.value })}
-                data-testid="input-alt-stmt-irr"
-              />
-            </div>
-            <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="alt-stmt-reported-return">Statement-reported annualized return / CAGR (%)</Label>
-              <Input id="alt-stmt-reported-return" inputMode="decimal" placeholder="Not reported"
-                value={form.rSI} onChange={(e) => setForm({ ...form, rSI: e.target.value })}
-                data-testid="input-alt-stmt-reported-return" />
-              <p className="text-xs text-muted-foreground">Kept separately from XIRR. Summary income does not create dated payouts.</p>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="ghost" size="sm" onClick={handleClose} data-testid="button-cancel-alt-stmt">Cancel</Button>
-            <Button
-              size="sm"
-              disabled={!canSave || saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
-              data-testid="button-save-alt-stmt"
-            >
-              {saveMutation.isPending ? <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Saving…</> : "Save statement"}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <AlternativeDocumentReview
+      open={open}
+      onOpenChange={next => { setOpen(next); if (!next) onClose(); }}
+      portfolio={alt}
+      draftId={draftId}
+      onSaved={onClose}
+    />
   );
 }

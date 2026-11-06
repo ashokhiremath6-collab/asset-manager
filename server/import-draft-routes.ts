@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { portfolios } from "@shared/schema";
+import { portfolios, snapshots, statementAttachments, aifAttachments } from "@shared/schema";
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext } from "./tenantContext";
 import { classifyPmsStatement, issuePmsStatementReceipt } from "./pms-statement-semantics";
 import { retainPmsStatementSource } from "./pms-statement-upload";
@@ -36,13 +36,53 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
       res.json({ drafts });
     } catch (err) { error(res, err); }
   });
+  app.get("/api/alternatives/documents", async (req, res) => {
+    try {
+      const ctx = await context(req, res); if (!ctx) return;
+      const documents = await withTenantDbContext(ctx.userId, ctx.tenantId, async tx => {
+        const drafts = await listImportDrafts(tx, ctx.tenantId, "ALTERNATIVES");
+        const parents = await tx.select({ id: portfolios.id, name: portfolios.name })
+          .from(portfolios).where(and(eq(portfolios.tenantId, ctx.tenantId), eq(portfolios.type, "ALTERNATIVES")));
+        const names = new Map(parents.map(p => [p.id, p.name]));
+        const evidence = await tx.select({
+          id: aifAttachments.id, portfolioId: aifAttachments.portfolioId,
+          fileName: aifAttachments.fileName, createdAt: aifAttachments.createdAt,
+        }).from(aifAttachments).innerJoin(portfolios, eq(portfolios.id, aifAttachments.portfolioId))
+          .where(and(eq(aifAttachments.tenantId, ctx.tenantId), eq(portfolios.tenantId, ctx.tenantId), eq(portfolios.type, "ALTERNATIVES")));
+        const statements = await tx.select({
+          id: statementAttachments.id, portfolioId: snapshots.portfolioId,
+          fileName: statementAttachments.fileName, valuationDate: snapshots.asOfDate,
+          createdAt: statementAttachments.createdAt, snapshotId: snapshots.id,
+        }).from(statementAttachments).innerJoin(snapshots, eq(snapshots.id, statementAttachments.snapshotId))
+          .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
+          .where(and(eq(portfolios.tenantId, ctx.tenantId), eq(portfolios.type, "ALTERNATIVES")));
+        const applied = new Set(drafts.filter(d => d.status === "APPLIED").map(d => d.appliedResult?.snapshotId));
+        return [
+          ...drafts.filter(d => d.portfolioId && names.has(d.portfolioId)).map(d => ({
+            id: d.id, draftId: d.id, portfolioId: d.portfolioId, portfolioName: names.get(d.portfolioId!),
+            fileName: d.fileName, statusLabel: d.status === "APPLIED" ? "Valuation updated"
+              : d.status === "SUPPORTING" ? "Saved as supporting document" : "Awaiting review",
+            valuationDate: d.status === "APPLIED" ? d.appliedResult?.asOfDate || null : null,
+            sourceUrl: `/api/import-drafts/${d.id}/source`, createdAt: d.createdAt,
+          })),
+          ...evidence.map(a => ({ ...a, id: `aif:${a.id}`, portfolioName: names.get(a.portfolioId),
+            statusLabel: "Saved as supporting document", valuationDate: null, sourceUrl: `/api/aif/attachments/${a.id}` })),
+          ...statements.filter(a => !applied.has(a.snapshotId)).map(a => ({ ...a, id: `statement:${a.id}`,
+            portfolioName: a.portfolioId ? names.get(a.portfolioId) : null, statusLabel: "Valuation updated",
+            sourceUrl: `/api/snapshots/${a.snapshotId}/attachment` })),
+        ].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json({ documents });
+    } catch (err) { error(res, err); }
+  });
   app.post("/api/import-drafts", upload.single("file"), async (req, res) => {
     try {
       const ctx = await context(req, res, true); if (!ctx) return;
       if (!req.file) return res.status(400).json({ message: "Choose a report first." });
-      if (req.body.kind !== "PMS") return res.status(422).json({ message: "The resumable review workflow currently supports PMS reports." });
+      if (!["PMS", "ALTERNATIVES"].includes(req.body.kind)) return res.status(422).json({ message: "Select a supported investment report." });
       const row = await withTenantDbContext(ctx.userId, ctx.tenantId, tx => createImportDraft(tx, {
-        ...ctx, kind: "PMS", portfolioId: req.body.portfolioId || null,
+        ...ctx, kind: req.body.kind, portfolioId: req.body.portfolioId || null,
         fileName: req.file!.originalname, mimeType: req.file!.mimetype, fileData: req.file!.buffer,
       }));
       res.status(201).json(publicDraft(row));
@@ -73,7 +113,7 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
       const original = await withTenantDbContext(ctx.userId, ctx.tenantId, async tx => {
         const row = await getImportDraft(tx, ctx.tenantId, String(req.params.id), true);
         assertDraftVersion(row, version);
-        if (row.kind !== "PMS") throw Object.assign(new Error("No reader is connected for this report yet."), { statusCode: 422 });
+        if (!["PMS", "ALTERNATIVES"].includes(row.kind)) throw Object.assign(new Error("No reader is connected for this report yet."), { statusCode: 422 });
         if (row.status === "READING" && Date.now() - row.updatedAt.getTime() < 120_000)
           throw Object.assign(new Error("This report is still being read. Refresh its status; do not upload it again."), { statusCode: 409 });
         return updateImportDraft(tx, row, ctx.userId, "reading_started", { status: "READING" });
@@ -94,6 +134,8 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
           }) : undefined;
           const { parsePmsStatement } = await import("./screenshot-parser");
           parsed = await parsePmsStatement(req.file.buffer, original.mimeType, original.fileName, expected);
+          if (original.kind === "ALTERNATIVES")
+            parsed = (await import("./alternative-statement-review")).alternativeStatementReview(parsed);
           issues = Array.isArray(parsed.errors) ? parsed.errors : [];
           if (!parsed.asOfDate || parsed.currentValue == null)
             issues.push("The date or closing value needs your input. Review these essential fields against the original report before applying.");
@@ -120,12 +162,24 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
       const next = await withTenantDbContext(ctx.userId, ctx.tenantId, async tx => {
         const row = await getImportDraft(tx, ctx.tenantId, String(req.params.id), true);
         assertDraftVersion(row, version);
-        if (row.kind !== "PMS") throw Object.assign(new Error("This review editor currently supports PMS."), { statusCode: 422 });
+        if (!["PMS", "ALTERNATIVES"].includes(row.kind)) throw Object.assign(new Error("This review editor does not support this document."), { statusCode: 422 });
         if (accepted) await validateDraftReview(tx, row, review);
         const issues = reviewIssues(row, review);
         return updateImportDraft(tx, row, ctx.userId, accepted ? "review_accepted" : "draft_edited", {
           review, issues, status: accepted ? "REVIEWED" : "NEEDS_REVIEW",
         });
+      });
+      res.json(publicDraft(next));
+    } catch (err) { error(res, err); }
+  });
+  app.post("/api/import-drafts/:id/supporting", async (req, res) => {
+    try {
+      const ctx = await context(req, res, true); if (!ctx) return;
+      const next = await withTenantDbContext(ctx.userId, ctx.tenantId, async tx => {
+        const row = await getImportDraft(tx, ctx.tenantId, String(req.params.id), true);
+        assertDraftVersion(row, draftVersion.parse(req.body.version));
+        if (row.kind !== "ALTERNATIVES") throw Object.assign(new Error("Select an Alternatives document."), { statusCode: 422 });
+        return updateImportDraft(tx, row, ctx.userId, "saved_as_supporting_document", { status: "SUPPORTING" });
       });
       res.json(publicDraft(next));
     } catch (err) { error(res, err); }
@@ -136,11 +190,15 @@ export function registerImportDraftRoutes(app: Express, options: Options) {
       const row = await withTenantDbContext(ctx.userId, ctx.tenantId, async tx => {
         const current = await getImportDraft(tx, ctx.tenantId, String(req.params.id));
         assertDraftVersion(current, draftVersion.parse(req.body.version));
-        if (current.kind !== "PMS" || current.status !== "REVIEWED" || !current.review)
+        if (!["PMS", "ALTERNATIVES"].includes(current.kind) || current.status !== "REVIEWED" || !current.review)
           throw Object.assign(new Error("Save an explicitly accepted review before applying this draft."), { statusCode: 422 });
         await validateDraftReview(tx, current, current.review);
         return current;
       });
+      if (row.kind === "ALTERNATIVES") {
+        res.json({ draft: publicDraft(row), statementReceipt: null });
+        return;
+      }
       const evidence = structuredClone(row.parsed?.capitalEvidence ||
         classifyPmsStatement({ statementKind: "holdings", isPmsDocument: true }));
       evidence.reportWarnings = [...new Set([...(evidence.reportWarnings || []), ...row.issues])];

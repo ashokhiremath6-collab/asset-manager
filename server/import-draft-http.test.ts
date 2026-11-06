@@ -125,6 +125,55 @@ test("draft HTTP review retains failed reads, enforces privacy and accepts appli
     assert.equal(outcomes.filter(result => result.status === "rejected").length, 1);
     assert.equal((await request(`${path}/prepare`, json({ version: accepted.version }))).status, 409);
     assert.deepEqual(Buffer.from(await (await request(`${path}/source`)).arrayBuffer()), source);
+    const [alternative] = await db.insert(portfolios).values({
+      tenantId: workspace.id, userId: owner.id, name: `${tag}-AIF`, type: "ALTERNATIVES", currency: "INR",
+    }).returning();
+    const altUpload = new FormData();
+    altUpload.append("kind", "ALTERNATIVES");
+    altUpload.append("portfolioId", alternative.id);
+    altUpload.append("file", new Blob([source], { type: "application/pdf" }), "AIF-source.pdf");
+    const altCreatedResponse = await request("", { method: "POST", body: altUpload });
+    assert.equal(altCreatedResponse.status, 201);
+    const altCreated = await altCreatedResponse.json() as any;
+    const altPath = `/${altCreated.id}`;
+    assert.equal((await request(`${altPath}/source`, {}, outsider.id)).status, 404);
+    assert.equal((await request(`${altPath}/supporting`, json({ version: altCreated.version }), viewer.id)).status, 403);
+    const readFailed = await request(`${altPath}/read`, json({ version: altCreated.version }));
+    assert.equal(readFailed.status, 200);
+    const retained = await readFailed.json() as any;
+    assert.equal(retained.status, "NEEDS_REVIEW");
+    assert.deepEqual(Buffer.from(await (await request(`${altPath}/source`)).arrayBuffer()), source);
+    const supportingResponse = await request(`${altPath}/supporting`, json({ version: retained.version }));
+    assert.equal(supportingResponse.status, 200);
+    const supporting = await supportingResponse.json() as any;
+    assert.equal(supporting.status, "SUPPORTING");
+    const altReview = { portfolioId: alternative.id, asOfDate: "2026-09-30",
+      currentValue: 12053136.88, invested: 13927223, irrPct: null, rSI: null };
+    const altAcceptedResponse = await request(altPath, json({
+      version: supporting.version, review: altReview, acknowledgeWarnings: true,
+    }, "PATCH"));
+    assert.equal(altAcceptedResponse.status, 200);
+    const altAccepted = await altAcceptedResponse.json() as any;
+    const altBody = { ...altReview, importDraftId: altCreated.id, importDraftVersion: altAccepted.version };
+    await assert.rejects(withTenantDbContext(owner.id, workspace.id, tx => assertImportDraftApplication(tx, {
+      tenantId: workspace.id, portfolioId: alternative.id, file: source, body: { ...altBody, invested: 1 },
+    })), /cost or reported return changed/i);
+    await withTenantDbContext(owner.id, workspace.id, async tx => {
+      const row = await assertImportDraftApplication(tx, {
+        tenantId: workspace.id, portfolioId: alternative.id, file: source, body: altBody,
+      });
+      assert.ok(row);
+      await updateImportDraft(tx, row, owner.id, "applied", {
+        status: "APPLIED", appliedResult: { portfolioId: alternative.id, asOfDate: altReview.asOfDate },
+      });
+    });
+    assert.equal((await request(`${altPath}/supporting`, json({ version: altAccepted.version }))).status, 409);
+    const history = await fetch(`http://127.0.0.1:${address.port}/api/alternatives/documents`,
+      { headers: { "x-fixture-principal": owner.id } });
+    assert.equal(history.status, 200);
+    const documents = (await history.json() as any).documents;
+    assert.equal(documents.find((d: any) => d.draftId === altCreated.id)?.statusLabel, "Valuation updated");
+    assert.equal(documents.find((d: any) => d.draftId === altCreated.id)?.valuationDate, "2026-09-30");
   } finally {
     if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await db.delete(importDrafts).where(eq(importDrafts.tenantId, workspace.id));

@@ -8379,8 +8379,8 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
-      const draft = portfolio.type === "PMS" ? await withTenantDbContext(getUserId(req), tenantId, tx => createImportDraft(tx, {
-        tenantId, userId: getUserId(req), kind: "PMS", portfolioId: portfolio.id,
+      const draft = ["PMS", "ALTERNATIVES"].includes(portfolio.type) ? await withTenantDbContext(getUserId(req), tenantId, tx => createImportDraft(tx, {
+        tenantId, userId: getUserId(req), kind: portfolio.type, portfolioId: portfolio.id,
         fileName: file.originalname, mimeType: file.mimetype, fileData: pmsStatementSource(file),
       })) : null;
       if (!await unlockReqPdfs(req, res, tenantId)) return;
@@ -8413,7 +8413,18 @@ export async function registerRoutes(
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       if (portfolio.type !== "PMS" && portfolio.type !== "ALTERNATIVES") { res.status(400).json({ message: "Statements can only be added to PMS or Alternatives portfolios" }); return; }
-      if (!await unlockReqPdfs(req, res, tenantId)) return;
+      // Resumed Alternatives reviews use their retained original source. No
+      // second upload (or successful decryption) is needed for a manual review.
+      if (portfolio.type === "ALTERNATIVES" && req.body?.importDraftId && !req.file) {
+        const source = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          getImportDraft(tx, tenantId, String(req.body.importDraftId)));
+        if (source.kind !== "ALTERNATIVES" || source.portfolioId !== portfolio.id)
+          return res.status(422).json({ message: "This document belongs to a different investment. Reopen its own review." });
+        req.file = { buffer: source.fileData, originalname: source.fileName, mimetype: source.mimeType } as Express.Multer.File;
+        retainPmsStatementSource(req.file);
+      }
+      if (!(portfolio.type === "ALTERNATIVES" && req.body?.importDraftId) &&
+          !await unlockReqPdfs(req, res, tenantId)) return;
 
       const toNumOrNull = (v: any): number | null => {
         if (v == null || v === "") return null;
@@ -8432,6 +8443,8 @@ export async function registerRoutes(
       if (currentValue == null) {
         res.status(400).json({ message: "Current value is required" }); return;
       }
+      if (currentValue < 0 || (invested != null && invested < 0))
+        return res.status(422).json({ message: "Investment cost and current value cannot be negative." });
 
       const gainValue = invested != null ? currentValue - invested : null;
       const gainPct = invested != null && invested > 0 ? ((currentValue - invested) / invested) * 100 : null;
@@ -8491,6 +8504,14 @@ export async function registerRoutes(
         const importDraft = await assertImportDraftApplication(tx, {
           tenantId, body: req.body, portfolioId: portfolio.id, file: req.file ? pmsStatementSource(req.file) : undefined,
         });
+        if (importDraft && importDraft.kind !== portfolio.type)
+          throw Object.assign(new Error("The investment type changed. Reopen the document review."), { statusCode: 409 });
+        if (portfolio.type === "ALTERNATIVES") {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:alternative-statement:${portfolio.id}`}, 0))`);
+          const prior = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+          if (prior.some(s => snapshotDateToIso(s.asOfDate) === asOfDate && s.sourceName === "PMS Statement"))
+            throw Object.assign(new Error("A statement valuation is already saved for this date. Open that saved statement instead of adding it again."), { statusCode: 409 });
+        }
         if (portfolio.type === "PMS") {
           const statementGroupKey = [
             portfolio.name.trim().toUpperCase(),
@@ -8629,8 +8650,8 @@ export async function registerRoutes(
         if (importDraft) await updateImportDraft(tx, importDraft, getUserId(req), "applied", {
           status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
         });
-        else if (portfolio.type === "PMS") await markLegacyImportDraftApplied(tx, {
-          tenantId, userId: getUserId(req), originalPortfolioId: portfolio.id,
+        else if (portfolio.type === "PMS" || portfolio.type === "ALTERNATIVES") await markLegacyImportDraftApplied(tx, {
+          tenantId, userId: getUserId(req), originalPortfolioId: portfolio.id, kind: portfolio.type,
           file: req.file ? pmsStatementSource(req.file) : undefined,
           result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
         });

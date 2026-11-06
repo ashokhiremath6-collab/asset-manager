@@ -15,6 +15,8 @@ export const draftReviewSchema = z.object({
   asOfDate: z.string().max(10).optional(),
   currentValue: z.number().finite().nonnegative().nullable().optional(),
   irrPct: z.number().finite().nullable().optional(),
+  invested: z.number().finite().nonnegative().nullable().optional(),
+  rSI: z.number().finite().nullable().optional(),
 });
 export function publicDraft(row: ImportDraft) {
   const { fileData, ...metadata } = row;
@@ -26,7 +28,8 @@ export async function getImportDraft(tx: any, tenantId: string, id: string, lock
   if (!row) fail("Draft not found in this workspace.", 404);
   return row;
 }
-export async function listImportDrafts(tx: any, tenantId: string, kind?: string, portfolioId?: string) {
+export async function listImportDrafts(tx: any, tenantId: string, kind?: string, portfolioId?: string): Promise<Array<Pick<ImportDraft,
+  "id" | "kind" | "portfolioId" | "fileName" | "status" | "version" | "issues" | "createdAt" | "updatedAt" | "appliedResult">>> {
   const filters = [eq(importDrafts.tenantId, tenantId)];
   if (kind) filters.push(eq(importDrafts.kind, kind));
   if (portfolioId) filters.push(eq(importDrafts.portfolioId, portfolioId));
@@ -45,8 +48,10 @@ export async function createImportDraft(tx: any, args: {
   if (!args.fileData.length || args.fileData.length > 25 * 1024 * 1024) fail("Upload a non-empty report up to 25 MB.", 400);
   if (args.portfolioId) {
     const [portfolio] = await tx.select().from(portfolios).where(and(eq(portfolios.id, args.portfolioId), eq(portfolios.tenantId, args.tenantId)));
-    if (!portfolio || (args.kind === "PMS" && portfolio.type !== "PMS")) fail("Select a PMS portfolio in this workspace.", 404);
+    if (!portfolio || (["PMS", "ALTERNATIVES"].includes(args.kind) && portfolio.type !== args.kind))
+      fail("Select an investment of the matching type in this workspace.", 404);
   }
+  if (args.kind === "ALTERNATIVES" && !args.portfolioId) fail("Select the existing Alternative investment first.", 422);
   const fileHash = crypto.createHash("sha256").update(args.fileData).digest("hex");
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`import-draft:${args.tenantId}:${args.kind}:${args.portfolioId || ""}:${fileHash}`}, 0))`);
   const [existing] = await tx.select().from(importDrafts).where(and(
@@ -96,7 +101,7 @@ export async function validateDraftReview(tx: any, row: ImportDraft, review: z.i
   if (row.portfolioId && review.portfolioId !== row.portfolioId) fail("This source belongs to the selected portfolio. Do not silently change its destination.", 422);
   if (review.portfolioId) {
     const [p] = await tx.select().from(portfolios).where(and(eq(portfolios.id, review.portfolioId), eq(portfolios.tenantId, row.tenantId)));
-    if (!p || p.type !== "PMS") fail("Select a PMS portfolio in this workspace.", 422);
+    if (!p || p.type !== row.kind) fail("Select an investment of the matching type in this workspace.", 422);
   } else {
     if (!review.name?.trim()) fail("Choose an existing PMS or enter the name of a new PMS.", 422);
     if (review.entityId) {
@@ -113,7 +118,7 @@ export async function assertImportDraftApplication(tx: any, args: {
   if (!args.body.importDraftId) return null; // Existing legacy import paths still work.
   const row = await getImportDraft(tx, args.tenantId, String(args.body.importDraftId), true);
   assertDraftVersion(row, draftVersion.parse(Number(args.body.importDraftVersion)));
-  if (row.kind !== "PMS" || row.status !== "REVIEWED" || !row.review) fail("Review and explicitly confirm this draft before applying it.", 422);
+  if (!["PMS", "ALTERNATIVES"].includes(row.kind) || row.status !== "REVIEWED" || !row.review) fail("Review and explicitly confirm this draft before applying it.", 422);
   const review = row.review!;
   const hash = args.file && crypto.createHash("sha256").update(args.file).digest("hex");
   if (hash !== row.fileHash || (review.portfolioId || null) !== (args.portfolioId || null) ||
@@ -123,18 +128,23 @@ export async function assertImportDraftApplication(tx: any, args: {
       (!args.portfolioId && (review.name?.trim() !== String(args.body.name || "").trim() ||
         (review.entityId || null) !== (args.body.entityId || null))))
     fail("The source, destination or figures changed after draft review. Refresh and confirm the new values.");
+  if (row.kind === "ALTERNATIVES" &&
+      ((review.invested ?? null) !== (args.body.invested == null || args.body.invested === "" ? null : Number(args.body.invested)) ||
+       (review.rSI ?? null) !== (args.body.rSI == null || args.body.rSI === "" ? null : Number(args.body.rSI))))
+    fail("The investment cost or reported return changed after review. Confirm the new values.");
   return row;
 }
 
 /** Legacy dialogs still save through the established atomic PMS routes. */
 export async function markLegacyImportDraftApplied(tx: any, args: {
   tenantId: string; userId: string; file?: Buffer; originalPortfolioId?: string;
+  kind?: "PMS" | "ALTERNATIVES";
   result: Record<string, any>;
 }) {
   if (!args.file) return;
   const fileHash = crypto.createHash("sha256").update(args.file).digest("hex");
   const matching = await tx.select().from(importDrafts).where(and(
-    eq(importDrafts.tenantId, args.tenantId), eq(importDrafts.kind, "PMS"), eq(importDrafts.fileHash, fileHash),
+    eq(importDrafts.tenantId, args.tenantId), eq(importDrafts.kind, args.kind || "PMS"), eq(importDrafts.fileHash, fileHash),
     args.originalPortfolioId ? eq(importDrafts.portfolioId, args.originalPortfolioId) : isNull(importDrafts.portfolioId),
   )).for("update");
   for (const row of matching) {
