@@ -1,9 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates } from "./lrs-purchase-date-continuity";
+import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates, reviewedLrsDisplayPurchaseDate } from "./lrs-purchase-date-continuity";
 
 const old = { id: "old", entityId: "owner", accountId: "account", rawRowJson: { ISIN: "US0079031078" } };
 const current = { ...old, id: "september", purchaseDate: null };
+
+test("approved manual dates apply only to the reviewed funds, scope and unchanged source dates", () => {
+  const tenant = "e873be72-912d-4be9-adb8-79667d3b0c55";
+  const scope = { entityId: "385d6231-c13c-476c-85b1-5e5035137e62", accountId: "S-392549-0" };
+  const sources = [
+    { ...scope, id: "a87864ae-ef79-4b02-b94e-405ce70697d4", purchaseDate: "2025-10-09",
+      rawRowJson: { investmentCurrency: "USD" } },
+    { ...scope, id: "2480a59e-14a3-4a9e-aeb4-20e0c99dbe4c", purchaseDate: "2026-02-12",
+      rawRowJson: { investmentCurrency: "USD" } },
+  ];
+  const position = (code: string) => ({ ...scope,
+    rawRowJson: { securityCode: code, nativeCurrency: "USD" }, quantity: 62.68618, currentValue: 12345 });
+  const before = JSON.stringify(sources);
+  for (const [code, expected] of [
+    ["OMGSAAU ID(USD)", "2025-10-09"],
+    ["PICPGPU SW(C)", "2026-02-12"],
+    ["PICPGPU SW(USD)", "2026-02-12"],
+  ]) {
+    const row = position(code);
+    const unchanged = JSON.stringify(row);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, row, sources, "2026-10-31"), expected);
+    assert.equal(JSON.stringify(row), unchanged);
+    assert.equal(reviewedLrsDisplayPurchaseDate("other", row, sources), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, { ...row, entityId: "other" }, sources), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, { ...row, accountId: "other" }, sources), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, { ...row, purchaseDate: "2026-03-01" }, sources), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, row, sources, "2025-01-01"), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, row, []), null);
+    assert.equal(reviewedLrsDisplayPurchaseDate(tenant, row,
+      sources.map(source => ({ ...source, purchaseDate: "2026-04-01" }))), null);
+  }
+  assert.equal(reviewedLrsDisplayPurchaseDate(tenant, position("OTHER"), sources), null);
+  assert.equal(reviewedLrsDisplayPurchaseDate(tenant, {
+    ...scope, rawRowJson: { securityCode: "PICPGPU SW(USD)", nativeCurrency: "EUR" },
+  }, sources), null);
+  assert.equal(JSON.stringify(sources), before);
+});
 
 test("new statement IDs retain a date from the existing positive-unit buy history", () => {
   const lookup = buildLrsPurchaseDateLookup([old], new Map([["old", [

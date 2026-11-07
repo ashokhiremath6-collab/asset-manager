@@ -120,7 +120,7 @@ import {
 } from "./wealth-register-pdf-parser";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
-import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates } from "./lrs-purchase-date-continuity";
+import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates, reviewedLrsDisplayPurchaseDate } from "./lrs-purchase-date-continuity";
 import { reviewedCrowdstrikePurchase } from "./reviewed-crowdstrike-purchase";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
@@ -5304,7 +5304,9 @@ export async function registerRoutes(
             nativePurchaseValue,
             purchaseValueInr,
             purchaseValue: reviewedPurchase ? (storedValuesAreNative ? nativePurchaseValue : purchaseValueInr) : displayHolding.purchaseValue ?? null,
-            purchaseDate,
+            purchaseDate: reviewedLrsDisplayPurchaseDate(
+              tenantId, effectiveHolding, correctedLrsHoldings, valuation.asOfDate || latest.asOfDate,
+            ) || purchaseDate,
             currentValue,
             nativeCurrentValue,
             currentValueInr,

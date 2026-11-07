@@ -27,6 +27,12 @@ Fund subscriptions are acquisition-date evidence, but adding them to a date look
 
 **How to apply:** Keep acquisition-date evidence read-only and separate from accounting. Preserve explicit current-row dates; obtain review before associating identifier-less historical corrections with newer securities.
 
+For the reviewed Jupiter and Pictet LRS funds, the user chose to retain the previously saved manual purchase dates rather than substitute statement subscription dates, including Pictet after its Cash-to-Acc exchange.
+
+**Why:** The displayed purchase date was explicitly reviewed separately from the original transaction dates; a difference does not authorize rewriting cash-flow history.
+
+**How to apply:** Apply only the approved date associations within their owner/account/currency scope. Keep statement transaction dates, financial amounts and XIRR cash flows unchanged.
+
 A supplied purchase date and unit price authorize a purchase-basis correction, not reconstruction of a complete transaction history.
 
 **Why:** The user supplied those facts to resolve a missing LRS date, without supplying original purchase quantity or intervening transactions.
