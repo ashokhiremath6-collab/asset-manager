@@ -1,3 +1,11 @@
+## Stable read-time boundaries
+
+Match older statement observations against the original persisted chain boundary, not a boundary recalculated as observations are attached.
+
+**Why:** Attaching an earliest observation first otherwise excludes later pre-chain observations and their saved trades, making history and XIRR depend on database row order.
+
+**How to apply:** Freeze the persisted boundary before matching; verify multiple row orders through the shared history and cash-flow consumers, without changing stored transactions.
+
 ---
 name: LRS statement continuity policy
 description: Future LRS statements must extend confirmed position history rather than repeatedly reset reconciliation.

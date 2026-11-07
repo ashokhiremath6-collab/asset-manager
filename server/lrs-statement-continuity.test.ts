@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import { calculateLrsAggregateXirr } from "./lrs-aggregate-xirr";
-import { loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsCurrentHolding, type LrsHistoryReadSnapshot } from "./lrs-record-history";
+import { loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsCurrentHolding, loadEffectiveLrsRecordHistory, projectLrsPositionTrades, type LrsHistoryReadSnapshot } from "./lrs-record-history";
 
 function row(id: string, date: string, overrides: any = {}) {
   return {
@@ -140,4 +140,41 @@ test("adding a persisted connection keeps older exact-account statement evidence
   const lookup = buildLrsStatementContinuity([current, prior, legacy]);
   assert.deepEqual(new Set(lookup.get("current")!.ids), new Set(["legacy", "prior", "current"]));
   assert.equal(lookup.get("legacy")!.head.holding.id, "current");
+});
+
+test("all older observations retain history regardless of database row order", async () => {
+  const earliest = row("earliest", "2025-04-30");
+  const historyHolder = row("august", "2026-08-31");
+  const prior = row("september", "2026-09-30");
+  const current = row("october", "2026-10-31", { quantity: 60, currentValue: 120,
+    currency: "USD", rawRowJson: { investmentCurrency: "USD", securityCode: "ASML UW",
+      supersedesHoldingId: "september" } });
+  for (const ordered of [
+    [earliest, historyHolder, prior, current],
+    [historyHolder, current, earliest, prior],
+    [current, prior, historyHolder, earliest],
+  ]) {
+    const rows: any[] = ordered.map(value => ({ ...value,
+      portfolio: { id: "portfolio", entityId: "owner", currency: "USD" } }));
+    const snapshot: LrsHistoryReadSnapshot = { tenantId: "tenant", rows, events: [],
+      correctedHoldings: new Map(rows.map(value => [value.holding.id, value.holding])),
+      trades: [{ id: "buy", tenantId: "tenant", appliedHoldingId: "august", entityId: "owner",
+        portfolioId: "portfolio", action: "BUY", quantity: 60, price: 1, amount: 60,
+        currency: "USD", tradeDate: "2024-09-25" }] as any };
+    const before = JSON.stringify(snapshot);
+    const tx: any = new Proxy({}, { get() { throw new Error("Unexpected database operation"); } });
+    const lookup = buildLrsStatementContinuity(rows);
+    assert.deepEqual(new Set(lookup.get("october")!.ids),
+      new Set(["earliest", "august", "september", "october"]));
+    const history = await loadEffectiveLrsRecordHistory(tx, "tenant", "october", snapshot);
+    const displayed = projectLrsPositionTrades(history!, snapshot.trades,
+      { holdingId: "october", portfolioId: "portfolio", entityId: "owner" });
+    assert.equal(displayed.filter(row => row.isCurrentVersion).length, 1);
+    assert.equal(displayed[0].tradeDate, "2024-09-25");
+    const ledger = await loadEffectiveLrsLedgerCashFlows(tx, "tenant", "october",
+      undefined, undefined, { snapshot, nativeOnly: true });
+    assert.equal(ledger?.cashFlows.length, 1);
+    assert.equal(ledger?.projectedQuantity, 60);
+    assert.equal(JSON.stringify(snapshot), before);
+  }
 });

@@ -76,14 +76,18 @@ export function buildLrsStatementContinuity<T extends StatementRow>(rows: T[]) {
   }
   // A newly persisted link must not discard older, already identifiable
   // statement evidence that predates the first explicitly linked snapshot.
-  const chains = [...new Set(byId.values())];
+  const chains = [...new Set(byId.values())].map(chain => ({
+    chain,
+    // Keep the persisted boundary fixed. Adding one older observation must
+    // not exclude later observations that also precede the persisted chain.
+    firstDate: chain.ids.map(id => normalizeDateToIso(sources.get(id)!.snapshotAsOfDate))
+      .filter((value): value is string => !!value).sort()[0],
+  }));
   for (const row of rows) {
     if (explicitIds.has(row.holding.id) || invalidIds.has(row.holding.id) ||
       row.metadata?.isManualEntry || row.metadata?.deletedAt) continue;
     const date = normalizeDateToIso(row.snapshotAsOfDate);
-    const matching = chains.filter(chain => {
-      const firstDate = chain.ids.map(id => normalizeDateToIso(sources.get(id)!.snapshotAsOfDate))
-        .filter((value): value is string => !!value).sort()[0];
+    const matching = chains.filter(({ chain, firstDate }) => {
       return !!date && !!firstDate && date < firstDate &&
         !!normalizeDbsAccountId(row.holding.accountId) && compatibleLink(row, chain.head) &&
         sameDbsSecurity(security(row), security(chain.head)) &&
@@ -91,8 +95,8 @@ export function buildLrsStatementContinuity<T extends StatementRow>(rows: T[]) {
           !!row.holding.snapshotId);
     });
     if (matching.length === 1) {
-      matching[0].ids.push(row.holding.id);
-      byId.set(row.holding.id, matching[0]);
+      matching[0].chain.ids.push(row.holding.id);
+      byId.set(row.holding.id, matching[0].chain);
       explicitIds.add(row.holding.id);
     }
   }
