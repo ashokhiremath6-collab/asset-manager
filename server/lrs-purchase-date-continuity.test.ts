@@ -25,6 +25,29 @@ test("retain saved corrected date without inventing transactions or changing inp
   assert.equal(JSON.stringify(positions), before);
 });
 
+test("ELN identifiers normalize annotations and account formatting for dated buys", () => {
+  const source = { ...old, accountId: "Account No: S-123-0",
+    rawRowJson: { ISIN: "XS3228888569USD" }, purchaseDate: "2025-12-02" };
+  const lookup = buildLrsPurchaseDateLookup([source], new Map());
+  assert.equal(lookup({ ...current, accountId: "S-123-0",
+    rawRowJson: { securityCode: "XS3228888569" } }, "2026-10-31"), "2025-12-02");
+});
+
+test("Alternatives subscription supplies a date but exchanges and income do not", () => {
+  const fund = { ...old, rawRowJson: { securityCode: "FUND ID(USD)" } };
+  const history = new Map([["old", [
+    { action: "EXCHANGE_IN", tradeDate: "2025-01-01", quantity: 10 },
+    { action: "INTEREST", tradeDate: "2025-02-01", quantity: 10 },
+    { action: "SUBSCRIPTION", tradeDate: "2025-10-06", quantity: 1277.06 },
+  ]]]);
+  const before = JSON.stringify([...history]);
+  const lookup = buildLrsPurchaseDateLookup([fund], history);
+  assert.equal(lookup({ ...fund, id: "october" }, "2026-10-31"), "2025-10-06");
+  assert.equal(lookup({ ...fund, entityId: "other" }), null);
+  assert.equal(lookup({ ...fund, rawRowJson: { securityCode: "OTHER ID(USD)" } }), null);
+  assert.equal(JSON.stringify([...history]), before);
+});
+
 test("conflicting dates and future evidence are not guessed", () => {
   const lookup = buildLrsPurchaseDateLookup([
     { ...old, purchaseDate: "2020-09-10" },

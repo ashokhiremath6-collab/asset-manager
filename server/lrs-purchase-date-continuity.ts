@@ -1,4 +1,5 @@
 import { normalizeDateToIso } from "./xirr";
+import { normalizeDbsAccountId, normalizeDbsIsin, normalizeDbsSecurityCode } from "./dbs-statement-identifiers";
 
 type Position = {
   id?: string;
@@ -12,9 +13,10 @@ type Position = {
 // Never associate dates by company name, masked account, or security alone.
 function identity(row: Position): string | null {
   const owner = row.entityId;
-  const account = row.accountId?.trim().toUpperCase();
-  const security = (row.isin || row.rawRowJson?.ISIN || row.rawRowJson?.isin
-    || row.rawRowJson?.securityCode)?.trim().toUpperCase();
+  const account = normalizeDbsAccountId(row.accountId);
+  const printed = row.isin || row.rawRowJson?.ISIN || row.rawRowJson?.isin
+    || row.rawRowJson?.securityCode;
+  const security = normalizeDbsIsin(printed) || normalizeDbsSecurityCode(printed);
   return owner && account && security ? JSON.stringify([owner, account, security]) : null;
 }
 
@@ -31,7 +33,7 @@ export function buildLrsPurchaseDateLookup(
     const saved = normalizeDateToIso(position.purchaseDate);
     if (saved) entry.saved.add(saved);
     for (const row of history.get(position.id || "") || []) {
-      if (row.action !== "BUY" || !(Number(row.quantity) > 0)) continue;
+      if (!["BUY", "SUBSCRIPTION"].includes(row.action || "") || !(Number(row.quantity) > 0)) continue;
       const date = normalizeDateToIso(row.tradeDate);
       if (date) entry.buys.add(date);
     }

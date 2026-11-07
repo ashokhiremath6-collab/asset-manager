@@ -21,6 +21,12 @@ Recover a missing LRS display date from retained evidence without creating a rep
 
 **How to apply:** Keep date continuity separate from cash-flow reconciliation; require the same owner, exact account and security identifier, preserve corrections, and leave conflicts unresolved rather than selecting a convenient date.
 
+Fund subscriptions are acquisition-date evidence, but adding them to a date lookup does not authorize feeding them into stock quantity/cost projections or treating a later non-cash exchange as a new purchase.
+
+**Why:** LRS Alternatives use SUBSCRIPTION rather than BUY; a BUY-only display lookup omits their dates. Older identifier-less manual date corrections can also differ from statement transaction dates.
+
+**How to apply:** Keep acquisition-date evidence read-only and separate from accounting. Preserve explicit current-row dates; obtain review before associating identifier-less historical corrections with newer securities.
+
 A supplied purchase date and unit price authorize a purchase-basis correction, not reconstruction of a complete transaction history.
 
 **Why:** The user supplied those facts to resolve a missing LRS date, without supplying original purchase quantity or intervening transactions.

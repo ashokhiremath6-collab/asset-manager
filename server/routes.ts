@@ -4982,6 +4982,19 @@ export async function registerRoutes(
         snapshotAsOfDate: lrsSnapshotById.get(holding.snapshotId)?.asOfDate || "",
         snapshotCreatedAt: lrsSnapshotById.get(holding.snapshotId)?.createdAt,
       })));
+      // Date evidence only: subscriptions must not be fed into the stock
+      // quantity/cost projection merely to recover a fund's purchase date.
+      const lrsPurchaseHistoryByHoldingId = new Map(
+        Array.from(lrsQuantityHistoryByHoldingId, ([id, rows]) => [id, [...rows]]),
+      );
+      for (const transaction of currentLrsLedgerTransactions) {
+        if (transaction.action !== "SUBSCRIPTION" || !transaction.appliedHoldingId
+          || latestLrsHistoryEventByRecordId.has(transaction.id)) continue;
+        const id = currentLrsHoldingId(transaction.appliedHoldingId);
+        const dates = lrsPurchaseHistoryByHoldingId.get(id) || [];
+        dates.push(importedDisplay(transaction));
+        lrsPurchaseHistoryByHoldingId.set(id, dates);
+      }
       const priorLrsPurchaseDate = buildLrsPurchaseDateLookup(
         correctedLrsHoldings.map(holding => ({
           ...holding,
@@ -4989,7 +5002,7 @@ export async function registerRoutes(
             lrsSnapshotById.get(holding.snapshotId!)?.portfolioId || "",
           )?.entityId || null,
         })),
-        lrsQuantityHistoryByHoldingId,
+        lrsPurchaseHistoryByHoldingId,
       );
       const lrsCandidates = rawLrsCandidates.map((candidate) => {
         const holdings = candidate.holdings.map((holding) => ({ ...holding, ...correctedLrsById.get(holding.id) }));
@@ -5211,7 +5224,7 @@ export async function registerRoutes(
             preferLinkedSettlementCash: isLrsCouponInstrument(investmentType),
           };
           const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
-          const purchaseDate = reviewedPurchase?.purchaseDate || deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate
+          const purchaseDate = reviewedPurchase?.purchaseDate || h.purchaseDate || deriveHoldingLedgerPurchaseDate(ledgerOptions)
             || priorLrsPurchaseDate(effectiveHolding, valuation.asOfDate || latest.asOfDate) || null;
           const displayMetrics = livePrice && (displayHolding.quantity || 0) > 0
             ? computeLiveHoldingMetrics({
