@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { pmsDraftDescription } from "@/lib/pms-draft-description";
 
 type Draft = {
   id: string;
@@ -33,7 +34,7 @@ type Review = {
   irrPct?: number | null;
 };
 
-type Portfolio = { id: string; name: string; type?: string; entityId?: string | null };
+type Portfolio = { id: string; name: string; type?: string; entityId?: string | null; currency?: string | null };
 type Entity = { id: string; name: string };
 type Props = { portfolioId?: string };
 
@@ -403,10 +404,15 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
                 <span className="flex items-start gap-2">
                   <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{draft.fileName}</span>
+                    <span className="block break-words text-sm font-medium">{draft.fileName}</span>
                     <span className="mt-1 block text-xs text-muted-foreground">{new Date(draft.updatedAt).toLocaleString()}</span>
                   </span>
                   <Badge variant={draft.status === "APPLIED" ? "default" : "secondary"}>{statusLabel(draft.status)}</Badge>
+                </span>
+                <span className="mt-2 block space-y-1 text-xs text-muted-foreground">
+                  {pmsDraftDescription(draft, portfoliosQuery.data || [], entitiesQuery.data || [])
+                    .filter(line => !line.startsWith("Saved statement reference:"))
+                    .map(line => <span className="block break-words" key={line}>{line}</span>)}
                 </span>
               </button>
             ))}
@@ -414,17 +420,17 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
         </Card>
 
         <Card>
-          {!selected ? (
-            <CardContent className="flex min-h-48 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
-              <FileText className="size-8" />
-              Select a saved draft to review or continue.
-            </CardContent>
-          ) : detailQuery.isLoading ? (
-            <CardContent className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></CardContent>
+          {detailQuery.isLoading && selectedId ? (
+            <CardContent className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-10 w-full" /></CardContent>
           ) : detailQuery.isError ? (
             <CardContent className="space-y-3 p-5">
               <p role="alert">Draft details could not be loaded.</p>
               <Button variant="outline" onClick={() => detailQuery.refetch()} disabled={isBusy}>Refresh draft</Button>
+            </CardContent>
+          ) : !selected ? (
+            <CardContent className="flex min-h-48 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
+              <FileText className="size-8" />
+              Select a saved draft to review or continue.
             </CardContent>
           ) : (
             <CardContent className="space-y-5 p-4 sm:p-5">
@@ -447,7 +453,10 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
               {isApplied ? (
                 <div className="rounded-md border border-emerald-600/30 bg-emerald-50/40 p-4 dark:bg-emerald-950/20">
                   <p className="flex items-center gap-2 font-medium"><CheckCircle2 className="size-4" /> This draft has been applied</p>
-                  {selected.appliedResult && <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(selected.appliedResult, null, 2)}</pre>}
+                  <div className="mt-3 space-y-2 text-sm" aria-label="Applied statement details">
+                    {pmsDraftDescription(selected, portfoliosQuery.data || [], entitiesQuery.data || [])
+                      .map(line => <p className="break-words" key={line}>{line}</p>)}
+                  </div>
                   <p className="mt-2 text-xs text-muted-foreground">Repeat submission is disabled. The original source remains available above.</p>
                 </div>
               ) : (

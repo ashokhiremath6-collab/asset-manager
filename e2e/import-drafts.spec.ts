@@ -2,12 +2,17 @@ import { expect, test, type Page } from "@playwright/test";
 
 // The real signed-in workspace component and shared query client, with
 // deterministic HTTP responses. Backend authorization is tested separately.
-async function workspace(page: Page, options: { stale?: boolean; failApply?: boolean } = {}) {
+async function workspace(page: Page, options: { stale?: boolean; failApply?: boolean; applied?: boolean } = {}) {
   let draft: any = {
     id: "draft-fixture", kind: "PMS", portfolioId: "pms-fixture",
     fileName: "changed-layout.pdf", status: "UPLOADED", version: 1,
     updatedAt: "2026-10-22T10:00:00Z", issues: [], parsed: null, review: null,
   };
+  if (options.applied) draft = { ...draft, status: "APPLIED", appliedResult: {
+    portfolioId: "pms-fixture", portfolioName: "Synthetic PMS", currency: "INR",
+    snapshotId: "saved-statement", asOfDate: "2026-09-30", currentValue: 123456,
+    irrPct: 12.34, flowsAdded: 0, flowsSkipped: 1,
+  } };
   const calls = { read: 0, patch: 0, prepare: 0, apply: 0, detail: 0, source: 0, body: "" };
   await page.route("**/api/**", async route => {
     const req = route.request();
@@ -59,9 +64,25 @@ async function workspace(page: Page, options: { stale?: boolean; failApply?: boo
   });
   await page.goto("/import-drafts-test.html");
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
-  await expect(page.getByLabel("Current value (INR)")).toBeVisible();
+  await expect(page.getByLabel(options.applied ? "Applied statement details" : "Current value (INR)")).toBeVisible();
   return calls;
 }
+
+test("applied drafts show readable saved figures in the list and detail without another write", async ({ page }) => {
+  const calls = await workspace(page, { applied: true });
+  const card = page.getByRole("button", { name: /changed-layout.pdf/ });
+  await expect(card).toContainText("Applied to: Synthetic PMS");
+  await expect(card).toContainText("Saved valuation: INR 1,23,456");
+  await expect(card).toContainText("Cash-flow entries added: 0");
+  const detail = page.getByLabel("Applied statement details");
+  await expect(detail).toContainText("Statement date:");
+  await expect(detail).toContainText("Statement-reported XIRR: 12.34%");
+  await expect(detail).toContainText("Already recorded, not added again: 1");
+  await expect(detail).toContainText("Saved statement reference: saved-statement");
+  expect(calls.apply).toBe(0);
+  expect(calls.patch).toBe(0);
+  expect(calls.read).toBe(0);
+});
 
 async function review(page: Page, amount = "0") {
   await page.getByLabel("Statement date").fill("2026-09-30");

@@ -8339,11 +8339,13 @@ export async function registerRoutes(
         }
 
         if (importDraft) await updateImportDraft(tx, importDraft, userId, "applied", {
-          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue,
+            portfolioName: portfolio.name, entityId, currency, irrPct, flowsAdded: finalFlows.length },
         });
         else await markLegacyImportDraftApplied(tx, {
           tenantId, userId, file: req.file ? pmsStatementSource(req.file) : undefined,
-          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue,
+            portfolioName: portfolio.name, entityId, currency, irrPct, flowsAdded: finalFlows.length },
         });
         return { portfolio, snapshot, initialCapital, capitalBasis: pmsCapital.basis };
       });
@@ -8696,12 +8698,16 @@ export async function registerRoutes(
           flowsSkipped = skipped.length;
         }
         if (importDraft) await updateImportDraft(tx, importDraft, getUserId(req), "applied", {
-          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue,
+            portfolioName: portfolio.name, entityId: portfolio.entityId, currency: portfolio.currency || "INR",
+            irrPct, flowsAdded, flowsSkipped },
         });
         else if (portfolio.type === "PMS" || portfolio.type === "ALTERNATIVES") await markLegacyImportDraftApplied(tx, {
           tenantId, userId: getUserId(req), originalPortfolioId: portfolio.id, kind: portfolio.type,
           file: req.file ? pmsStatementSource(req.file) : undefined,
-          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue,
+            portfolioName: portfolio.name, entityId: portfolio.entityId, currency: portfolio.currency || "INR",
+            irrPct, flowsAdded, flowsSkipped },
         });
         return { snapshot, flowsAdded, flowsSkipped, initialCapital, capitalBasis: pmsCapital?.basis };
       });
