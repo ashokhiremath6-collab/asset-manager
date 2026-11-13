@@ -14,8 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 
 type FlowType = "INVESTMENT" | "TAX_PAYMENT" | "WITHDRAWAL" | "DISTRIBUTION" | "INTEREST" | "DIVIDEND" | "PRINCIPAL_REPAYMENT";
+type EntryType = FlowType | "PRINCIPAL_INTEREST";
 type AlternativeTarget = { id: string; name: string; entityId?: string | null; entityName?: string | null; currency: string };
-type Draft = { type: FlowType; date: string; amount: string; units: string; withholdingTax: string; description: string };
+type Draft = { type: EntryType; date: string; amount: string; units: string; withholdingTax: string; description: string };
 type Staged = { type: FlowType; date: string; amount: number; units?: number; grossAmount?: number; withholdingTax?: number; description?: string };
 type Recorded = Omit<Staged, "grossAmount" | "withholdingTax" | "description"> & {
   id?: string; currency?: string; description?: string | null;
@@ -25,11 +26,12 @@ type Recorded = Omit<Staged, "grossAmount" | "withholdingTax" | "description"> &
   evidenceMetadata?: { units?: number } | null;
 };
 
-const types: { value: FlowType; label: string }[] = [
+const types: { value: EntryType; label: string }[] = [
   { value: "INVESTMENT", label: "Investment" }, { value: "TAX_PAYMENT", label: "Tax payment" },
   { value: "WITHDRAWAL", label: "Withdrawal" }, { value: "DISTRIBUTION", label: "Distribution" },
   { value: "INTEREST", label: "Interest" }, { value: "DIVIDEND", label: "Dividend" },
   { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment" },
+  { value: "PRINCIPAL_INTEREST", label: "Principal + interest payment" },
 ];
 const blank = (): Draft => ({ type: "INVESTMENT", date: "", amount: "", units: "", withholdingTax: "", description: "" });
 const symbol = (currency: string) => ({ INR: "₹", USD: "$", EUR: "€", GBP: "£", SGD: "S$" }[currency.toUpperCase()] || `${currency} `);
@@ -54,6 +56,7 @@ export function AlternativeCashFlowEntryPanel({
   const dropdownTargets = useMemo(() => [...targets].sort((a, b) =>
     a.name.localeCompare(b.name) || (a.entityName || "").localeCompare(b.entityName || "")), [targets]);
   const income = draft.type === "INTEREST" || draft.type === "DIVIDEND";
+  const distribution = draft.type === "DISTRIBUTION" || draft.type === "PRINCIPAL_INTEREST";
   const ledgerKey = ["pms-cash-flows", targetId];
 
   useEffect(() => {
@@ -89,6 +92,7 @@ export function AlternativeCashFlowEntryPanel({
     onError: (error: Error) => toast({ title: "Nothing was saved", description: error.message || "Review the staged entries and try again.", variant: "destructive" }),
   });
   const buildEntry = (): Staged | null => {
+    if (draft.type === "DISTRIBUTION" || draft.type === "PRINCIPAL_INTEREST") return null;
     const date = assetDateToIso(draft.date);
     const gross = Number(draft.amount.replace(/,/g, ""));
     const tax = Number((draft.withholdingTax || "0").replace(/,/g, ""));
@@ -133,8 +137,8 @@ export function AlternativeCashFlowEntryPanel({
     {!targets.length ? <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Add an alternative investment before recording its cash flows.</p> : <>
       <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-7">
         <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
-        <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: FlowType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
-        {draft.type !== "DISTRIBUTION" && <>
+        <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: EntryType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
+        {!distribution && <>
         <div className="space-y-1"><Label>Date</Label><Input value={assetDateInputValue(draft.date)} onChange={(event) => setDraft((row) => ({ ...row, date: event.target.value }))} placeholder="DD-MM-YY" inputMode="numeric" data-testid="input-alternative-cash-flow-date" /></div>
         <div className="space-y-1"><Label>{income ? "Gross" : "Amount"} ({symbol(target?.currency || "INR")})</Label><Input value={draft.amount} onChange={(event) => setDraft((row) => ({ ...row, amount: event.target.value }))} inputMode="decimal" data-testid="input-alternative-cash-flow-amount" /></div>
         <div className="space-y-1"><Label htmlFor="alternative-cash-flow-units">Number of units</Label><Input id="alternative-cash-flow-units" value={draft.units} onChange={(event) => setDraft((row) => ({ ...row, units: event.target.value }))} placeholder="Optional" inputMode="decimal" data-testid="input-alternative-cash-flow-units" /></div>
@@ -143,7 +147,7 @@ export function AlternativeCashFlowEntryPanel({
         <div className={`space-y-1 ${income ? "lg:col-span-6" : "lg:col-span-7"}`}><Label>Description</Label><Input value={draft.description} onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))} placeholder="Optional statement note" data-testid="input-alternative-cash-flow-description" /></div>
         </>}
       </fieldset>
-      {draft.type === "DISTRIBUTION" && target ? <AifDistributionPanel key={target.id} portfolioId={target.id} entityId={target.entityId} lockFundSelection /> : <>
+      {distribution && target ? <AifDistributionPanel key={`${target.id}-${draft.type}`} portfolioId={target.id} entityId={target.entityId} lockFundSelection principalInterestPayment={draft.type === "PRINCIPAL_INTEREST"} paymentCurrency={target.currency} /> : <>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" disabled={save.isPending || !targetId} onClick={saveSingle} data-testid="button-save-alternative-transaction">{save.isPending ? "Saving…" : "Save transaction"}</Button>
         <p className="text-xs text-muted-foreground">For multiple transactions, use Stage above, then save the batch below.</p>

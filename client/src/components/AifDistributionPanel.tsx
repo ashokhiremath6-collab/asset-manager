@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { activeAifRecords, aifDistributionSchema, aifSetupSchema, aifSummary, aifTaxSchema, componentKinds, reconciliation, type AifDistribution, type AifRecord, type AifSetup, type AifTax } from "@shared/aif-distributions";
@@ -32,13 +32,20 @@ const money = (v: unknown, currency = "INR") => Number(v || 0).toLocaleString(un
 const dateLabel = (v: unknown) => typeof v === "string" ? v.slice(0, 10) : "—";
 const errorText = (e: unknown) => e instanceof Error ? e.message : "The request could not be completed.";
 
-export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, allowNewRecords = true, lockFundSelection = false }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; allowNewRecords?: boolean; lockFundSelection?: boolean }) {
+export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, allowNewRecords = true, lockFundSelection = false, principalInterestPayment = false, paymentCurrency = "INR" }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; allowNewRecords?: boolean; lockFundSelection?: boolean; principalInterestPayment?: boolean; paymentCurrency?: string }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode>(allowNewDistributions ? "DISTRIBUTION" : "TAX");
   const [owner, setOwner] = useState(entityId || "");
   const [fund, setFund] = useState(portfolioId);
   const [draftSetup, setDraftSetup] = useState<SetupDraft>(blankSetup);
-  const [draft, setDraft] = useState<AifDistribution>(blankDistribution);
+  const newDistribution = (): AifDistribution => principalInterestPayment ? {
+    ...blankDistribution(), currency: paymentCurrency.toUpperCase(), status: "FINAL",
+    components: [
+      { kind: "RETURN_OF_CAPITAL", amount: 0, character: "", description: "Principal repayment" },
+      { kind: "INTEREST", amount: 0, character: "", description: "Interest" },
+    ],
+  } : blankDistribution();
+  const [draft, setDraft] = useState<AifDistribution>(newDistribution);
   const [taxDraft, setTaxDraft] = useState<AifTax>(blankTax);
   const [reason, setReason] = useState("");
   const [customCharacterRows, setCustomCharacterRows] = useState<number[]>([]);
@@ -67,6 +74,9 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const allocations = useMemo(() => active.filter(r => r.kind === "TAX"), [active]);
   const exampleBAllocation = allocations.find(a => Number(a.data.income) === 200000);
   const savedBaseline = active.find(r => r.kind === "SETUP")?.data?.baselineDate as string | undefined;
+  useEffect(() => {
+    if (principalInterestPayment && dataQuery.isSuccess && !savedBaseline && !correcting) setMode("SETUP");
+  }, [principalInterestPayment, dataQuery.isSuccess, savedBaseline, correcting]);
   const allowedBanks = (options?.bankAccounts || []).filter(b => b.entityId === effectiveEntity && (!b.currency || b.currency === draft.currency));
   const selectedFundEntity = selectedFund?.entityId || entityId || "";
   const entityLocked = !!entityId;
@@ -84,7 +94,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
     onSuccess: async () => {
       await invalidate(fund);
       setCorrecting(null); setReason(""); setError("");
-      setDraft(blankDistribution()); setDraftSetup(blankSetup()); setTaxDraft(blankTax());
+      setDraft(newDistribution()); setDraftSetup(blankSetup()); setTaxDraft(blankTax());
       setMode(allowNewDistributions ? "DISTRIBUTION" : "TAX");
     },
     onError: e => setError(`${errorText(e)} If the connection was interrupted, refresh records before retrying; the server may have received the request.`),
@@ -181,8 +191,8 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
     <Card className="overflow-hidden border-primary/20">
       <CardHeader className="bg-muted/30 pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Alternative investment ledger</p><CardTitle id="aif-heading" className="mt-1">AIF distributions & tax allocations</CardTitle>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">Append-only records keep fund receipts, tax allocations and capital return review separate from NAV. No accounting policy is preselected; formal general-ledger integration is not included.</p></div>
+          <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Alternative investment ledger</p><CardTitle id="aif-heading" className="mt-1">{principalInterestPayment ? "Principal + interest onboarding" : "AIF distributions & tax allocations"}</CardTitle>
+            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{principalInterestPayment ? "Onboard the opening capital once, then record each principal + interest payment as one receipt. Principal reduces unreturned capital; only interest is income. This does not change a saved statement valuation." : "Append-only records keep fund receipts, tax allocations and capital return review separate from NAV. No accounting policy is preselected; formal general-ledger integration is not included."}</p></div>
           <Button type="button" variant="outline" onClick={exportCsv}><Download className="mr-2 size-4" />Export accountant CSV</Button>
         </div>
       </CardHeader>
@@ -211,7 +221,8 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
               <p className="mb-2 text-xs text-muted-foreground">Receipt date · net cash received · income-character gross components</p>
               <div className="max-h-36 space-y-1 overflow-y-auto">{active.filter(r => r.kind === "DISTRIBUTION").length ? active.filter(r => r.kind === "DISTRIBUTION").map(r => {
                 const incomeComponents = (r.data.components || []).filter((c: any) => ["INTEREST", "OTHER_INCOME", "CAPITAL_GAIN", "PREVIOUS_INCOME"].includes(c.kind)).reduce((sum: number, c: any) => sum + Number(c.amount || 0), 0);
-                return <div key={r.id} className="flex flex-wrap justify-between gap-2 rounded bg-muted/30 px-2 py-1.5 text-xs"><span>{dateLabel(r.data.receiptDate)} · {r.data.reference}</span><span className="font-mono">Net {money(r.data.netReceipt, r.data.currency)} · income components {money(incomeComponents, r.data.currency)}</span></div>;
+                const principal = (r.data.components || []).filter((c: any) => c.kind === "RETURN_OF_CAPITAL").reduce((sum: number, c: any) => sum + Number(c.amount || 0), 0);
+                return <div key={r.id} className="flex flex-wrap justify-between gap-2 rounded bg-muted/30 px-2 py-1.5 text-xs"><span>{dateLabel(r.data.receiptDate)} · {r.data.reference}</span><span className="font-mono">Net {money(r.data.netReceipt, r.data.currency)}{principalInterestPayment ? ` · principal ${money(principal, r.data.currency)}` : ""} · income components {money(incomeComponents, r.data.currency)}</span></div>;
               }) : <p className="rounded border border-dashed p-2 text-xs text-muted-foreground">No distribution cash receipts yet.</p>}</div>
             </section>
           </div>
@@ -225,11 +236,12 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           </div>
           {!entityLocked && selectedFundEntity && effectiveEntity && effectiveEntity !== selectedFundEntity && <p className="text-xs text-amber-800">The selected owner differs from the holding owner. Confirm this is the reviewed owner before recording.</p>}
           {allowNewRecords && <div className="flex flex-wrap gap-2 border-b pb-3" role="tablist" aria-label="AIF workflows">
-            {((allowNewDistributions ? ["DISTRIBUTION", "TAX", "SETUP"] : ["TAX", "SETUP"]) as Mode[]).map(m => <Button key={m} type="button" role="tab" aria-selected={mode === m} variant={mode === m ? "default" : "outline"} size="sm" onClick={() => { setMode(m); setCorrecting(null); setError(""); }}>{m === "DISTRIBUTION" ? "Record distribution" : m === "TAX" ? "Annual tax allocation" : "Setup / accounting policy"}</Button>)}
-            {allowNewDistributions && mode === "DISTRIBUTION" && <div className="ml-auto flex flex-wrap gap-1">{(["A", "B", "C"] as const).map(x => <Button key={x} variant="ghost" size="sm" type="button" onClick={() => loadExample(x)}>Load example {x} — draft only</Button>)}</div>}
+            {((principalInterestPayment ? ["SETUP", "DISTRIBUTION"] : allowNewDistributions ? ["DISTRIBUTION", "TAX", "SETUP"] : ["TAX", "SETUP"]) as Mode[]).map(m => <Button key={m} type="button" role="tab" disabled={principalInterestPayment && m === "DISTRIBUTION" && !savedBaseline} aria-selected={mode === m} variant={mode === m ? "default" : "outline"} size="sm" onClick={() => { setMode(m); setCorrecting(null); setError(""); }}>{principalInterestPayment ? m === "SETUP" ? "1. Opening investment" : "2. Principal + interest payment" : m === "DISTRIBUTION" ? "Record distribution" : m === "TAX" ? "Annual tax allocation" : "Setup / accounting policy"}</Button>)}
+            {!principalInterestPayment && allowNewDistributions && mode === "DISTRIBUTION" && <div className="ml-auto flex flex-wrap gap-1">{(["A", "B", "C"] as const).map(x => <Button key={x} variant="ghost" size="sm" type="button" onClick={() => loadExample(x)}>Load example {x} — draft only</Button>)}</div>}
           </div>}
           {correcting && <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><span>Correcting {correcting.kind.toLowerCase()} record {correcting.id}. Saving appends a correction; original stays in audit history.</span><Button type="button" variant="ghost" size="sm" onClick={() => { setCorrecting(null); setReason(""); }}>Cancel correction</Button></div><Field label="Reason for correction"><Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what has changed and why" /></Field></div>}
           {mode === "SETUP" && <div className="space-y-4">
+            {principalInterestPayment && <p className="rounded-md bg-muted/40 p-3 text-sm">Record capital paid and principal already repaid through the baseline date. Enter only later receipts in step 2, so historical payments are not counted twice. Opening setup is a capital summary, not a dated investment cash flow or a valuation; record actual investments through the Investment transaction type for XIRR.</p>}
             <FormGrid>
               <Field label="Baseline date"><Input type="date" value={draftSetup.baselineDate} onChange={e => setDraftSetup({ ...draftSetup, baselineDate: e.target.value })} /></Field>
               <Field label="AIF category"><select className={controlClass} value={draftSetup.category} onChange={e => setDraftSetup({ ...draftSetup, category: e.target.value as "I" | "II" })}><option value="I">Category I</option><option value="II">Category II</option></select></Field>
@@ -243,11 +255,11 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           </div>}
           {mode === "DISTRIBUTION" && (allowNewDistributions || correcting) && <div className="space-y-4">
             <FormGrid>
-              <Field label="Distribution date"><Input type="date" value={draft.distributionDate} onChange={e => setD("distributionDate", e.target.value)} /></Field>
-              <Field label="Receipt date"><Input type="date" value={draft.receiptDate} onChange={e => setD("receiptDate", e.target.value)} /></Field>
+              {!principalInterestPayment && <Field label="Distribution date"><Input type="date" value={draft.distributionDate} onChange={e => setD("distributionDate", e.target.value)} /></Field>}
+              <Field label="Receipt date"><Input type="date" value={draft.receiptDate} onChange={e => setDraft(d => ({ ...d, receiptDate: e.target.value, ...(principalInterestPayment ? { distributionDate: e.target.value } : {}) }))} /></Field>
               <Field label="Statement reference"><Input value={draft.reference} onChange={e => setD("reference", e.target.value)} /></Field>
-              <Field label="Currency"><Input maxLength={3} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
-              <Field label="Classification status"><select className={controlClass} value={draft.status} onChange={e => setD("status", e.target.value)}><option value="PROVISIONAL">Provisional</option><option value="FINAL">Final</option></select></Field>
+              <Field label="Currency"><Input maxLength={3} disabled={principalInterestPayment} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
+              {!principalInterestPayment && <Field label="Classification status"><select className={controlClass} value={draft.status} onChange={e => setD("status", e.target.value)}><option value="PROVISIONAL">Provisional</option><option value="FINAL">Final</option></select></Field>}
               <Field label="Tax year"><Input value={draft.taxYear} onChange={e => setD("taxYear", e.target.value)} placeholder="FY2025-26" /></Field>
               <Field label="Tax reference"><Input value={draft.taxReference} onChange={e => setD("taxReference", e.target.value)} /></Field>
               <Field label="TDS / withholding"><Input type="number" min="0" step="0.01" value={draft.withholding} onChange={e => setD("withholding", Number(e.target.value))} /></Field>
@@ -259,17 +271,29 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
             <details className="rounded-md border p-3" data-testid="aif-advanced-distribution-options">
               <summary className="cursor-pointer text-sm font-medium">Advanced options (optional)</summary>
               <div className="pt-3"><FormGrid>
-              <Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">NEW_CREDIT — record new bank credit</option><option value="ALREADY_IN_BALANCE">ALREADY_IN_BALANCE — already included</option></select></Field>
-              <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field>
+              {!principalInterestPayment && <><Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">NEW_CREDIT — record new bank credit</option><option value="ALREADY_IN_BALANCE">ALREADY_IN_BALANCE — already included</option></select></Field>
+              <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field></>}
               <Field label="Reuse existing recorded payout (optional)"><select className={controlClass} value={draft.existingCashFlowId || ""} onChange={e => setD("existingCashFlowId", e.target.value || null)}><option value="">Do not link</option>{cashFlows.map(c => <option key={c.id} value={c.id}>{c.date} · {c.type || "Cash flow"} · {money(c.amount, c.currency || draft.currency)} · {c.id}</option>)}</select></Field>
               <Field label="Units cancelled"><Input type="number" min="0" step="any" value={draft.cancelledUnits} onChange={e => setD("cancelledUnits", Number(e.target.value))} /></Field>
               <Field label="Specific cost per cancelled unit (optional)"><Input type="number" min="0" step="0.01" value={draft.unitCost ?? ""} onChange={e => setD("unitCost", e.target.value === "" ? null : Number(e.target.value))} /></Field>
               <Field label="Capital / cost review reason"><Input value={draft.capitalReviewReason} onChange={e => setD("capitalReviewReason", e.target.value)} /></Field>
               </FormGrid></div>
             </details>
+            {principalInterestPayment && <FormGrid>
+              <Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">Add the net receipt to bank cash</option><option value="ALREADY_IN_BALANCE">Already included in bank balance — do not add again</option></select></Field>
+              {draft.bankTreatment === "ALREADY_IN_BALANCE" && <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field>}
+            </FormGrid>}
             {savedBaseline && <p className="text-xs text-muted-foreground">Receipt date must be on or after setup baseline {savedBaseline}.</p>}
             {draft.status === "PROVISIONAL" && <Field label="Why is this distribution provisional?"><textarea className={`${controlClass} min-h-20 py-2`} value={draft.unresolvedReason} onChange={e => setD("unresolvedReason", e.target.value)} /></Field>}
-            <div className="rounded-md border p-3">
+            {principalInterestPayment && !correcting ? <div className="space-y-3 rounded-md border p-3" data-testid="principal-interest-breakdown">
+              <h3 className="text-sm font-semibold">Payment breakdown</h3>
+              <FormGrid>
+                <Field label="Principal repaid"><Input type="number" min="0" step="0.01" value={draft.components[0]?.amount ?? 0} onChange={e => patchComponent(0, { amount: Number(e.target.value) })} /></Field>
+                <Field label="Gross interest"><Input type="number" min="0" step="0.01" value={draft.components[1]?.amount ?? 0} onChange={e => patchComponent(1, { amount: Number(e.target.value) })} /></Field>
+              </FormGrid>
+              {(() => { const r = reconciliation(draft); return <p aria-live="polite" className="text-sm">Principal + gross interest − tax withheld − deductions = <b>{money(r.expectedNet, draft.currency)}</b> net receipt. Difference from entered receipt: <b>{money(r.difference, draft.currency)}</b>.</p>; })()}
+              <p className="text-xs text-muted-foreground">Save once: the components explain one net cash receipt for XIRR, not two additional payments.</p>
+            </div> : <div className="rounded-md border p-3">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold">Distribution allocation</h3><p className="text-xs text-muted-foreground">Components must reconcile: gross less withholding and deductions equals net receipt.</p></div><Button type="button" size="sm" variant="outline" onClick={() => setD("components", [...draft.components, { kind: "INTEREST", amount: 0, character: "", description: "" }])}><Plus className="mr-1 size-4" />Add component</Button></div>
               {!draft.components.length && <p className="mb-3 rounded border border-dashed p-3 text-xs text-muted-foreground">No components entered. Add a classified component or keep provisional with an explanation.</p>}
               <div className="space-y-2">{draft.components.map((c, i) => <div key={i} className="grid gap-2 rounded-md bg-muted/30 p-2 sm:grid-cols-2 lg:grid-cols-5">
@@ -303,11 +327,11 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
                 }}>Remove component</Button>
               </div>)}</div>
               {(() => { const r = reconciliation(draft); return <div className={`mt-3 flex flex-wrap gap-x-5 gap-y-1 rounded px-3 py-2 text-xs ${r.difference === 0 ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`} aria-live="polite"><span>Gross <b>{money(r.gross, draft.currency)}</b></span><span>Expected net <b>{money(r.expectedNet, draft.currency)}</b></span><span>Entered net <b>{money(draft.netReceipt, draft.currency)}</b></span><span>Difference <b>{money(r.difference, draft.currency)}</b></span></div>; })()}
-            </div>
+            </div>}
             {draft.reference.startsWith("Example B") && !exampleBAllocation && <p role="status" className="rounded-md border border-amber-400/50 bg-amber-50 p-3 text-sm text-amber-950">This draft requires an earlier allocation reference. No recorded 200,000 tax allocation is available: use Annual tax allocation to create and save the reviewed 200,000 allocation first, then return and select it here. This draft never creates or saves that allocation automatically.</p>}
             <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-950"><AlertTriangle className="mr-1 inline size-3.5" />A historical bank receipt dated before a later bank balance can be rejected as a new credit. If already included, choose ALREADY_IN_BALANCE and provide evidence. Link existing cash flow to reuse a payout; do not enter it twice.</p>
             <Attachment onFile={upload} busy={attachmentBusy} id={draft.attachmentId} onDownload={download} />
-            <SaveRow pending={save.isPending} onSave={() => saveRecord("DISTRIBUTION", draft)} label={correcting ? "Append correction" : "Save distribution"} />
+            <SaveRow pending={save.isPending} onSave={() => saveRecord("DISTRIBUTION", draft)} label={correcting ? "Append correction" : principalInterestPayment ? "Save principal + interest payment" : "Save distribution"} />
           </div>}
           {mode === "TAX" && <div className="space-y-4">
             <p className="text-sm text-muted-foreground">Record the annual tax allocation separately from distributions. A prior cash-flow reference prevents treating an already-recorded income amount as a new payout.</p>
