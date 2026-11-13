@@ -27,6 +27,7 @@ import { holdingSourceSelectionsSchema, type HoldingSourceSelection, type Holdin
 import { findNewerAuthoritativeStatement } from "./contract-note-reconciliation-review";
 import { importNamesEqual, importNameSimilarity } from "@shared/import-name-matching";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import { isEquityEtfHolding } from "@shared/equity-etf";
 
 // ─── Extended trade type ────────────────────────────────────────────────────
 // Carries everything the parser may extract from a broker document. The
@@ -1647,11 +1648,17 @@ async function buildHoldingApplicationPlan(tx: any, args: {
       }));
       const proposed = [...localSources, ...additionalSources].filter(source => {
         const holding = source.holding;
+        // Fund-backed sources are limited to the same equity-ETF view used by
+        // the register, after correction overlays. Never offer ordinary funds.
+        if (source.equityEtf && !isEquityEtfHolding(holding)) return false;
         if (isRemovedStockHolding(holding) || !(Number(holding.quantity) > 0)) return false;
         if ((holding.currency || "INR") !== (first.currency || "INR")) return false;
         const asTrade = { ...first, symbol: first.ticker };
         if (holdingHasIdentifierConflict(holding, asTrade)) return false;
-        return applicationSecurityKey(holding) === securityKey || isLikelyLegacyNameMatch(holding, asTrade);
+        return applicationSecurityKey(holding) === securityKey || isLikelyLegacyNameMatch(holding, asTrade) ||
+          // Missing legacy identifiers need an explicit, signed source choice;
+          // a broker abbreviation alone must not hide the reviewable ETF.
+          (source.equityEtf && !holding.isin && isEquityEtfHolding(first));
       });
       sourceReviews.push({
         key: securityKey, name: first.name, soldQuantity,

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { equityHoldings, equityLineHoldings, portfolios, snapshots } from "@shared/schema";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 import { restoreReviewedTriveniAllotments } from "./reviewed-triveni-continuity";
@@ -41,6 +41,7 @@ export type ApplicationSource = {
   portfolioId?: string;
   location: string;
   valueOnly: boolean;
+  equityEtf?: boolean;
 };
 
 export async function additionalApplicationSources(tx: any, args: {
@@ -49,7 +50,7 @@ export async function additionalApplicationSources(tx: any, args: {
   // Unassigned evidence must never suggest another owner's records.
   if (!args.ownerId || !args.ownerName) return [];
   const alternatives = await tx.select().from(portfolios).where(and(
-    eq(portfolios.tenantId, args.tenantId), eq(portfolios.type, "ALTERNATIVES"),
+    eq(portfolios.tenantId, args.tenantId), inArray(portfolios.type, ["ALTERNATIVES", "MUTUAL_FUND"]),
   )).orderBy(portfolios.id);
   // All callers lock the destination before alternatives, in sorted order.
   // Both review and confirmation load the same candidate set and signature.
@@ -62,7 +63,9 @@ export async function additionalApplicationSources(tx: any, args: {
       if ((holding.entityId || portfolio.entityId || null) !== args.ownerId) continue;
       result.push({
         family: "equity_holding", holding: { ...holding, currency: holding.currency || portfolio.currency || "INR" },
-        portfolioId: portfolio.id, location: `Alternatives · ${portfolio.name}`,
+        portfolioId: portfolio.id,
+        location: `${portfolio.type === "MUTUAL_FUND" ? "Equity ETFs" : "Alternatives"} · ${portfolio.name}`,
+        equityEtf: portfolio.type === "MUTUAL_FUND",
         valueOnly: Number(holding.quantity) === 1 && !holding.isin && !holding.ticker,
       });
     }

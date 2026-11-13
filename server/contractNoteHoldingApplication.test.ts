@@ -259,6 +259,74 @@ async function wipe() {
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
 }
 
+test("a broker ETF sale can explicitly link the fund-backed holding and close it exactly once", async () => {
+  const rollback = `${TAG}-etf-sale-rollback`;
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [book] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} broker ETF book`, type: "DIRECT_EQUITY", currency: "INR",
+      entityId,
+    }).returning();
+    const [fundBook] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} ETF fund register`, type: "MUTUAL_FUND", currency: "INR",
+    }).returning();
+    const [peer] = await tx.insert(entities).values({ tenantId, name: `${TAG} ETF peer` }).returning();
+    const [base] = await tx.insert(snapshots).values({
+      portfolioId: fundBook.id, asOfDate: "2026-09-04", totalValue: 19000,
+    }).returning();
+    const [etf, otherOwner, liquid, conflict, foreign] = await tx.insert(equityHoldings).values([
+      { snapshotId: base.id, entityId, companyName: "Nippon India ETF Nifty BEES",
+        currency: "INR", quantity: 17500, purchaseValue: 1750000, currentValue: 4500000 },
+      { snapshotId: base.id, entityId: peer.id, companyName: "Nippon India ETF Nifty BEES",
+        currency: "INR", quantity: 17500, currentValue: 4500000 },
+      { snapshotId: base.id, entityId, companyName: "Nippon India ETF Liquid BEES",
+        currency: "INR", quantity: 10, currentValue: 10000 },
+      { snapshotId: base.id, entityId, companyName: "Nippon India ETF Nifty BEES",
+        isin: "INF000000001", currency: "INR", quantity: 10, currentValue: 2000 },
+      { snapshotId: base.id, entityId, companyName: "Nippon India ETF Nifty BEES",
+        currency: "USD", quantity: 10, currentValue: 2000 },
+    ]).returning();
+    const imported = await applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio: book, noteNumber: note(), tradeDate: "2026-11-12",
+      entityName: `${TAG} Owner`, entryMode: "HISTORY_ONLY",
+      trades: [{ ...trade("SELL", 17500, 4700000), name: "NIP IND ETF NIFTY BE",
+        isin: "INF204KB14I2", symbol: "NIFTYBEES", exchange: "NSE", series: "EQ" }],
+    });
+    const args = { tenantId, userId, noteId: imported.noteImportId };
+    const initial = await previewReviewedContractNoteHoldingApplication(tx as any, args);
+    assert.equal(initial.status, "blocked", "legacy identifier-less holding requires explicit review");
+    const candidates = initial.sourceReviews![0].candidates;
+    assert.deepEqual(candidates.map(c => c.holdingId), [etf.id]);
+    assert.match(candidates[0].location, /Equity ETFs/);
+    const selections: HoldingSourceSelection[] = [
+      { key: "isin:INF204KB14I2", family: "equity_holding", holdingId: etf.id },
+    ];
+    for (const holding of [otherOwner, liquid, conflict, foreign]) {
+      const invalid = await previewReviewedContractNoteHoldingApplication(tx as any, {
+        ...args, selections: [{ ...selections[0], holdingId: holding.id }],
+      });
+      assert.equal(invalid.status, "blocked");
+    }
+    const reviewed = await previewReviewedContractNoteHoldingApplication(tx as any, { ...args, selections });
+    assert.equal(reviewed.status, "ready", JSON.stringify(reviewed.issues));
+    assert.equal(reviewed.changes[0].beforeQuantity, 17500);
+    assert.equal(reviewed.changes[0].afterQuantity, 0);
+    await applyReviewedContractNoteHoldingApplication(tx as any, { ...args, selections, reviewToken: reviewed.reviewToken! });
+    const current = await applicationPortfolioRows(tx, fundBook.id);
+    assert.equal(current.some(h => h.positionId === etf.id && h.quantity > 0), false);
+    assert.equal(current.find(h => h.positionId === otherOwner.id)?.quantity, 17500, "other investor untouched");
+    assert.equal(current.find(h => h.positionId === liquid.id)?.quantity, 10, "non-equity fund retained");
+    const ledger = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId));
+    assert.equal(ledger.length, 1, "applying must not create a second sale");
+    assert.equal(ledger[0].amount, 4700000);
+    const [original] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, etf.id));
+    assert.equal(original.quantity, 17500, "source statement preserved");
+    await assert.rejects(() => applyReviewedContractNoteHoldingApplication(tx as any, {
+      ...args, selections, reviewToken: reviewed.reviewToken!,
+    }), /already used|already.*applied/i);
+    throw new Error(rollback);
+  }), error => error instanceof Error && error.message === rollback);
+});
+
 test("MF import, identity correction and repeated snapshots retain one stable position and reconciled history", async () => {
   await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
     const [portfolio] = await tx.insert(portfolios).values({
