@@ -2,12 +2,16 @@ import { expect, test, type Page } from "@playwright/test";
 
 // The real signed-in workspace component and shared query client, with
 // deterministic HTTP responses. Backend authorization is tested separately.
-async function workspace(page: Page, options: { stale?: boolean; failApply?: boolean; applied?: boolean } = {}) {
+async function workspace(page: Page, options: { stale?: boolean; failApply?: boolean; applied?: boolean; needsReview?: boolean } = {}) {
   let draft: any = {
     id: "draft-fixture", kind: "PMS", portfolioId: "pms-fixture",
     fileName: "changed-layout.pdf", status: "UPLOADED", version: 1,
     updatedAt: "2026-10-22T10:00:00Z", issues: [], parsed: null, review: null,
   };
+  if (options.needsReview) draft = { ...draft, status: "NEEDS_REVIEW", issues: [
+    "No explicitly labelled initial investment found. Existing capital will be preserved; an unknown opening amount stays unavailable.",
+    "1 cash-flow rows need extraction review. The saved history must not be treated as complete.",
+  ] };
   if (options.applied) draft = { ...draft, status: "APPLIED", appliedResult: {
     portfolioId: "pms-fixture", portfolioName: "Synthetic PMS", currency: "INR",
     snapshotId: "saved-statement", asOfDate: "2026-09-30", currentValue: 123456,
@@ -65,10 +69,24 @@ async function workspace(page: Page, options: { stale?: boolean; failApply?: boo
   await page.goto("/import-drafts-test.html");
   await expect(page.getByTestId("import-draft-details")).toHaveCount(0);
   await expect(page.getByTestId("import-drafts-layout")).toHaveClass(/grid-cols-1/);
+  if (options.needsReview) {
+    const card = page.getByRole("button", { name: /changed-layout.pdf/ });
+    await expect(card).toContainText("Existing capital will be preserved");
+    await expect(card).toContainText("1 cash-flow rows need extraction review");
+    await expect(card).toContainText("Select this draft to compare the original statement");
+  }
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
   await expect(page.getByLabel(options.applied ? "Applied statement details" : "Current value (INR)")).toBeVisible();
   return calls;
 }
+
+test("review reasons are visible on the draft card before opening without any financial writes", async ({ page }) => {
+  const calls = await workspace(page, { needsReview: true });
+  expect(calls.read).toBe(0);
+  expect(calls.patch).toBe(0);
+  expect(calls.prepare).toBe(0);
+  expect(calls.apply).toBe(0);
+});
 
 test("applied drafts show readable saved figures in the list and detail without another write", async ({ page }) => {
   const calls = await workspace(page, { applied: true });

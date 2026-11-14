@@ -5,14 +5,20 @@ type Entity = { id: string; name: string };
 
 /** Only the application receipt establishes what was saved, not parser output. */
 export function pmsDraftDescription(
-  draft: { status: string; portfolioId?: string | null; appliedResult?: any },
+  draft: { status: string; portfolioId?: string | null; appliedResult?: any; issues?: string[] | null },
   portfolios: Portfolio[],
   entities: Entity[],
 ): string[] {
   if (draft.status !== "APPLIED") {
-    return [draft.status === "NEEDS_REVIEW"
-      ? "Awaiting review — this draft has not been applied."
-      : "Not applied — no financial changes have been saved from this draft."];
+    if (draft.status !== "NEEDS_REVIEW") return ["Not applied — no financial changes have been saved from this draft."];
+    const reasons = [...new Set((draft.issues || []).filter(issue => typeof issue === "string").map(issue => issue.trim()).filter(Boolean))];
+    return [
+      "Awaiting review — this draft has not been applied.",
+      ...reasons.map(reason => `Review reason: ${reason}`),
+      reasons.length
+        ? "Select this draft to compare the original statement with the extracted figures, correct anything needed and confirm the review."
+        : "Review reason not recorded. Select this draft to inspect its details before applying.",
+    ];
   }
   const result = draft.appliedResult || {};
   const portfolio = portfolios.find(p => p.id === (result.portfolioId || draft.portfolioId));

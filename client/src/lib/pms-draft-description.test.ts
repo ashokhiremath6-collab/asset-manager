@@ -39,3 +39,16 @@ test("unapplied drafts never claim a valuation or transaction was saved", () => 
   assert.match(text, /Awaiting review/);
   assert.doesNotMatch(text, /Saved valuation|entries added/);
 });
+
+test("review cards explain every saved issue once and tell the user what to do", () => {
+  const opening = "No explicitly labelled initial investment found. Existing capital will be preserved; an unknown opening amount stays unavailable.";
+  const flow = "1 cash-flow rows need extraction review. The saved history must not be treated as complete.";
+  const draft = { status: "NEEDS_REVIEW", issues: [opening, flow, ` ${flow} `, ""] };
+  const before = JSON.stringify(draft);
+  const lines = pmsDraftDescription(draft, portfolios, entities);
+  assert.ok(lines.includes(`Review reason: ${opening}`));
+  assert.equal(lines.filter(line => line === `Review reason: ${flow}`).length, 1);
+  assert.match(lines.join("\n"), /Select this draft to compare the original statement/);
+  assert.equal(JSON.stringify(draft), before);
+  assert.doesNotMatch(pmsDraftDescription({ status: "APPLIED", issues: [flow] }, [], []).join("\n"), /Review reason/);
+});
