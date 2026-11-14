@@ -377,7 +377,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
         <span>{error}</span>
       </div>}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(240px,0.8fr)_minmax(0,1.6fr)]">
+      <div className={`grid gap-4 ${selectedId ? "lg:grid-cols-[minmax(240px,0.8fr)_minmax(0,1.6fr)]" : "grid-cols-1"}`} data-testid="import-drafts-layout">
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Saved drafts</CardTitle>
@@ -419,7 +419,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
           </CardContent>
         </Card>
 
-        <Card>
+        {selectedId && <Card data-testid="import-draft-details">
           {detailQuery.isLoading && selectedId ? (
             <CardContent className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-10 w-full" /></CardContent>
           ) : detailQuery.isError ? (
@@ -440,6 +440,9 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
                   <p className="mt-1 text-xs text-muted-foreground">Draft version {selected.version} · Updated {new Date(selected.updatedAt).toLocaleString()}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setSelectedId("")} disabled={isBusy}>
+                    Back to saved drafts
+                  </Button>
                   <Badge variant={isApplied ? "default" : "secondary"}>{statusLabel(selected.status)}</Badge>
                   <Button size="sm" variant="outline" onClick={downloadOriginal} disabled={isBusy}>
                     <Download className="mr-1.5 size-4" /> Original source
@@ -562,7 +565,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
               )}
             </CardContent>
           )}
-        </Card>
+        </Card>}
       </div>
       {uploadMutation.isPending && <p className="text-sm text-muted-foreground" role="status"><Upload className="mr-1 inline size-4" />Saving source draft…</p>}
     </section>

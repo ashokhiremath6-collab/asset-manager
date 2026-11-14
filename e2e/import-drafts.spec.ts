@@ -63,6 +63,8 @@ async function workspace(page: Page, options: { stale?: boolean; failApply?: boo
     return route.fulfill({ status: 404, json: { message: "Unexpected fixture request" } });
   });
   await page.goto("/import-drafts-test.html");
+  await expect(page.getByTestId("import-draft-details")).toHaveCount(0);
+  await expect(page.getByTestId("import-drafts-layout")).toHaveClass(/grid-cols-1/);
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
   await expect(page.getByLabel(options.applied ? "Applied statement details" : "Current value (INR)")).toBeVisible();
   return calls;
@@ -82,6 +84,11 @@ test("applied drafts show readable saved figures in the list and detail without 
   expect(calls.apply).toBe(0);
   expect(calls.patch).toBe(0);
   expect(calls.read).toBe(0);
+  await page.getByRole("button", { name: "Back to saved drafts", exact: true }).click();
+  await expect(page.getByTestId("import-draft-details")).toHaveCount(0);
+  await expect(page.getByTestId("import-drafts-layout")).toHaveClass(/grid-cols-1/);
+  await card.click();
+  await expect(detail).toBeVisible();
 });
 
 async function review(page: Page, amount = "0") {
