@@ -7,7 +7,7 @@ import { eq, inArray } from "drizzle-orm";
 import { auditLogs, tenants, tenantMembers, users, entities, portfolios, snapshots, equityHoldings, systemCache } from "@shared/schema";
 import type { DashboardValuationReading } from "@shared/dashboard-valuation-reading";
 import { db } from "./db";
-import { saveDashboardValuationReading, DashboardConsistencyError } from "./dashboard-valuation-reading";
+import { saveDashboardValuationReading, DashboardConsistencyError, loadLastVerifiedDashboardReading, retryInterruptedDashboardRead } from "./dashboard-valuation-reading";
 import { registerRoutes } from "./routes";
 import { advanceWorkspaceRevision } from "./workspace-updates";
 
@@ -36,6 +36,32 @@ test("readings persist, unchanged reads keep the last difference, stale reads fa
     assert.equal(second.unexplainedChange, false);
     const repeated = await saveDashboardValuationReading(tenantIds[0], userIds[0], reading(1100, "2026-10-21T10:02:00Z"));
     assert.equal(repeated.delta, 100, "a poll must not erase the last actual movement");
+    const fallback = await loadLastVerifiedDashboardReading(tenantIds[0], userIds[0], reading(0, "").scope);
+    assert.equal(fallback?.totalValue, 1100);
+    assert.equal(await loadLastVerifiedDashboardReading(tenantIds[0], userIds[0], `${tenantIds[0]}::other::u0`), undefined,
+      "an absent scope must not receive another selection's totals");
+    assert.equal(await loadLastVerifiedDashboardReading(tenantIds[1], userIds[1], reading(0, "").scope), undefined,
+      "another tenant must not receive the first tenant's saved totals");
+    await assert.rejects(loadLastVerifiedDashboardReading(tenantIds[0], userIds[1], reading(0, "").scope), /not an active member/);
+    const interrupted = new DashboardConsistencyError("Concurrent update", fallback, [], true);
+    let attempts = 0;
+    assert.equal(await retryInterruptedDashboardRead(async () => {
+      if (++attempts === 1) throw interrupted;
+      return 1200;
+    }), 1200);
+    assert.equal(attempts, 2);
+    attempts = 0;
+    await assert.rejects(retryInterruptedDashboardRead(async () => {
+      attempts++;
+      throw interrupted;
+    }), error => error === interrupted && error.lastVerifiedDashboard?.totalValue === 1100);
+    assert.equal(attempts, 2, "persistent interruption stops after one retry and retains only verified fallback");
+    attempts = 0;
+    await assert.rejects(retryInterruptedDashboardRead(async () => {
+      attempts++;
+      throw new DashboardConsistencyError("Older valuation evidence", fallback);
+    }), /Older valuation evidence/);
+    assert.equal(attempts, 1, "evidence rejection is never bypassed or retried");
     const rows = await db.select().from(auditLogs).where(eq(auditLogs.tenantId, tenantIds[0]));
     assert.equal(rows.length, 2);
     assert.equal((rows.find(row => (row.newValues as any).totalValue === 1100)!.newValues as any).positions[0].price, 110);

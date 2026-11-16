@@ -33,6 +33,12 @@ Dashboard availability must not require accepting a rejected valuation. A fallba
 
 **How to apply:** Preserve rejection and audit semantics. Do not blend earlier totals with current holdings or present a fallback as a live valuation. Contain Dashboard render failures without removing navigation, and distinguish availability protection from an independently confirmed root-cause repair.
 
+An interrupted Dashboard read may be retried once automatically; a persistent conflict must retain the exact-scope verified fallback. This permission does not extend to replaying financial writes or retrying rejected older valuation evidence.
+
+**Why:** Concurrent data or market-feed updates previously left users at a manual retry screen despite an existing verified reading.
+
+**How to apply:** Bound recovery to one fresh read, keep consistency checks intact, and never present the rejected calculation as verified.
+
 Valuation rejection diagnostics must retain the exact affected evidence dates and asset class; generic “older evidence” alone is insufficient to identify the failing source.
 
 **Why:** A working fallback still left the live Dashboard unusable, and newer shared quote/NAV caches could not establish which request-time position had regressed. Do not infer a culprit from unrelated provider timeouts.

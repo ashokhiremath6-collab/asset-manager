@@ -14,7 +14,8 @@ export class DashboardConsistencyError extends Error {
   status = 409;
   lastVerifiedDashboard?: LastVerifiedDashboard;
   constructor(message: string, previous?: DashboardValuationReading,
-    public evidenceRegressions: DashboardEvidenceRegression[] = []) {
+    public evidenceRegressions: DashboardEvidenceRegression[] = [],
+    public retryable = false) {
     super(message); this.name = "DashboardConsistencyError";
     if (previous) {
       validateDashboardReading(previous);
@@ -23,6 +24,31 @@ export class DashboardConsistencyError extends Error {
       };
     }
   }
+}
+
+/** Retry only a read interrupted by a concurrent update, never a rejected valuation. */
+export async function retryInterruptedDashboardRead<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof DashboardConsistencyError) || !error.retryable) throw error;
+    return read();
+  }
+}
+
+/** Retrieve evidence only for this tenant and the already-authorized exact scope. */
+export async function loadLastVerifiedDashboardReading(tenantId: string, userId: string, scope: string) {
+  const scopeId = createHash("sha256").update(scope).digest("hex");
+  return withTenantDbContext(userId, tenantId, async tx => {
+    const [row] = await tx.select({ reading: auditLogs.newValues }).from(auditLogs).where(and(
+      eq(auditLogs.tenantId, tenantId), eq(auditLogs.entityType, ENTITY),
+      eq(auditLogs.entityId, scopeId), eq(auditLogs.action, ACTION),
+    )).orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(1);
+    const reading = row?.reading as DashboardValuationReading | undefined;
+    if (!reading || reading.scope !== scope) return undefined;
+    validateDashboardReading(reading);
+    return reading;
+  });
 }
 
 const number = (value: unknown): number | null =>

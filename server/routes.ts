@@ -361,7 +361,7 @@ import { alternativePortfolioGroups } from "@shared/alternative-portfolio-groups
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
-import { DashboardConsistencyError, dashboardReadingPosition, saveDashboardValuationReading } from "./dashboard-valuation-reading";
+import { DashboardConsistencyError, dashboardReadingPosition, saveDashboardValuationReading, loadLastVerifiedDashboardReading, retryInterruptedDashboardRead } from "./dashboard-valuation-reading";
 import { validateDashboardReading, type DashboardValuationReading } from "@shared/dashboard-valuation-reading";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import { removeShortTermFund } from "./short-term-fund-removal";
@@ -17051,7 +17051,10 @@ export async function registerRoutes(
     }
     if (workspaceRevision !== await getWorkspaceRevision(tenantId) ||
         responseCacheGeneration !== dashboardResponseCache.generation) {
-      throw new DashboardConsistencyError("Portfolio data changed during calculation. Refresh for a consistent reading.");
+      const previous = await loadLastVerifiedDashboardReading(tenantId, getUserId(req), scope);
+      throw new DashboardConsistencyError(
+        "An update arrived while the dashboard was calculating. A fresh calculation was requested; no inconsistent total has been accepted.",
+        previous, [], true);
     }
     let valuationReading;
     try {
@@ -17158,7 +17161,7 @@ export async function registerRoutes(
   app.get("/api/dashboard", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      res.json(await loadDashboardSummary(req, tenantId));
+      res.json(await retryInterruptedDashboardRead(() => loadDashboardSummary(req, tenantId)));
     } catch (err: any) {
       if (err.status === 400) return res.status(400).json({ error: "Unknown entity" });
       if (err instanceof DashboardConsistencyError) {
