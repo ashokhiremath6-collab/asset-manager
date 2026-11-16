@@ -362,6 +362,7 @@ import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { DashboardConsistencyError, dashboardReadingPosition, saveDashboardValuationReading, loadLastVerifiedDashboardReading, retryInterruptedDashboardRead } from "./dashboard-valuation-reading";
+import { loadMarketCacheForDisplay } from "./display-market-cache";
 import { validateDashboardReading, type DashboardValuationReading } from "@shared/dashboard-valuation-reading";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import { removeShortTermFund } from "./short-term-fund-removal";
@@ -1054,8 +1055,9 @@ async function loadPersistedLiveQuotes(): Promise<void> {
 
 // Page requests only read the persisted end-of-day snapshot. They never wait
 // for Yahoo Finance and fall back to statement values when no quote is saved.
-async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
-  await loadPersistedLiveQuotes();
+async function getLiveQuotes(symbols: string[], displayOnly = false): Promise<Record<string, DailyQuote>> {
+  if (displayOnly) await loadMarketCacheForDisplay(liveQuoteCache.size > 0, loadPersistedLiveQuotes);
+  else await loadPersistedLiveQuotes();
   const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
@@ -1084,7 +1086,7 @@ async function priceEquityLines(rows: any[]): Promise<any[]> {
   const resolver = await loadSecurityQuoteResolver();
   const symbols = rows.map(row => ["PROMOTER", "IIFL"].includes(row.bucket)
     ? resolveDatabaseFirstQuoteSymbol({ ...row, companyName: row.name, market: "India" }, resolver, "India") : undefined);
-  const quotes = await getLiveQuotes(symbols.filter((symbol): symbol is string => !!symbol));
+  const quotes = await getLiveQuotes(symbols.filter((symbol): symbol is string => !!symbol), true);
   return rows.map((row, index) => valueEquityLine(row, symbols[index], symbols[index] ? quotes[symbols[index]!] : undefined));
 }
 
@@ -1112,13 +1114,13 @@ async function mapMarketReads<T, R>(rows: T[], read: (row: T) => Promise<R>): Pr
   return results;
 }
 
-async function getPersistedClosingFxRate(from: string, to = "INR"): Promise<Awaited<ReturnType<typeof getDatedFxRate>>> {
+async function getPersistedClosingFxRate(from: string, to = "INR", displayOnly = false): Promise<Awaited<ReturnType<typeof getDatedFxRate>>> {
   const source = from.toUpperCase();
   const target = to.toUpperCase();
   const requestedDate = currentIstIsoDate();
   if (source === target) return resolvePersistedFxQuote("INR", requestedDate, null);
   const symbol = `${source}${target}=X`;
-  const quote = (await getLiveQuotes([symbol]))[symbol];
+  const quote = (await getLiveQuotes([symbol], displayOnly))[symbol];
   if (target !== "INR") {
     return {
       status: "unavailable", currency: source, rateToInr: null,
@@ -9646,7 +9648,7 @@ export async function registerRoutes(
         if (sym) holdingSymbol.set(h.id, sym);
       }
       const symbols = Array.from(new Set(holdingSymbol.values()));
-      if (symbols.length > 0) liveQuotes = await getLiveQuotes(symbols);
+      if (symbols.length > 0) liveQuotes = await getLiveQuotes(symbols, true);
     }
     const liveInvestmentCurrencies = new Set(
       (holdings as any[]).map((holding) => resolveInvestmentCurrency(holding, portfolio))
@@ -9654,7 +9656,7 @@ export async function registerRoutes(
     );
     const liveFxByCurrency = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
     await Promise.all(Array.from(liveInvestmentCurrencies).map(async (currency) => {
-      liveFxByCurrency.set(currency, await getPersistedClosingFxRate(currency));
+      liveFxByCurrency.set(currency, await getPersistedClosingFxRate(currency, "INR", true));
     }));
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
@@ -10479,7 +10481,7 @@ export async function registerRoutes(
 
       const stockList = Array.from(uniqueStocks.values());
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
-      const closingQuotes = await getLiveQuotes(tickers);
+      const closingQuotes = await getLiveQuotes(tickers, true);
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
       const sectorMap = getTickerSectorMap();
 
@@ -15967,7 +15969,7 @@ export async function registerRoutes(
     ));
     const dashboardBankCashFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
     await Promise.all(dashboardBankCashCurrencies.map(async (currency) => {
-      dashboardBankCashFx.set(currency, await getPersistedClosingFxRate(currency));
+      dashboardBankCashFx.set(currency, await getPersistedClosingFxRate(currency, "INR", true));
     }));
     dashboardBankCashFx.set("INR", await getPersistedClosingFxRate("INR"));
     const dashboardBankCashRates = new Map<string, number>();
@@ -16187,7 +16189,7 @@ export async function registerRoutes(
         }
       }
     }
-    const liveQuoteMap = liveSymbols.length > 0 ? await getLiveQuotes(liveSymbols) : {};
+    const liveQuoteMap = liveSymbols.length > 0 ? await getLiveQuotes(liveSymbols, true) : {};
     const liveNativeCurrencies = new Set<string>();
     for (const { portfolio, holdings } of portfolioEntries) {
       for (const holding of holdings) {
@@ -16197,7 +16199,7 @@ export async function registerRoutes(
     }
     const liveFxResults = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
     await Promise.all(Array.from(liveNativeCurrencies).map(async (currency) => {
-      liveFxResults.set(currency, await getPersistedClosingFxRate(currency));
+      liveFxResults.set(currency, await getPersistedClosingFxRate(currency, "INR", true));
     }));
     const livePricingWarnings: string[] = [];
     const dashboardValuationWarnings = [
@@ -26520,12 +26522,12 @@ Respond with ONLY valid JSON:
       }, manualSecurityResolver, (first.currency || portfolio.currency || "INR").toUpperCase() === "INR" ? "India" : null);
       if (symbol) manualEquitySymbols.set(key, symbol);
     }
-    const manualEquityQuotes = await getLiveQuotes(Array.from(manualEquitySymbols.values()));
+    const manualEquityQuotes = await getLiveQuotes(Array.from(manualEquitySymbols.values()), true);
     const manualCurrencies = new Set(Object.values(grouped).map((txs) =>
       String(txs[0]?.currency || portfolio.currency || "INR").toUpperCase()));
     const manualFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
     await Promise.all(Array.from(manualCurrencies).map(async currency => {
-      manualFx.set(currency, await getPersistedClosingFxRate(currency));
+      manualFx.set(currency, await getPersistedClosingFxRate(currency, "INR", true));
     }));
 
     const holdingSummaries: any[] = [];
@@ -26965,12 +26967,12 @@ Respond with ONLY valid JSON:
       }, totalSecurityResolver, (first.currency || portfolio.currency || "INR").toUpperCase() === "INR" ? "India" : null);
       if (symbol) totalEquitySymbols.set(key, symbol);
     }
-    const totalEquityQuotes = await getLiveQuotes(Array.from(totalEquitySymbols.values()));
+    const totalEquityQuotes = await getLiveQuotes(Array.from(totalEquitySymbols.values()), true);
     const totalCurrencies = new Set(Object.values(equityGrouped).map((txs) =>
       String(txs[0]?.currency || portfolio.currency || "INR").toUpperCase()));
     const totalFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
     await Promise.all(Array.from(totalCurrencies).map(async currency => {
-      totalFx.set(currency, await getPersistedClosingFxRate(currency));
+      totalFx.set(currency, await getPersistedClosingFxRate(currency, "INR", true));
     }));
     let equityInvested = 0;
     let equityCurrentValue = 0;

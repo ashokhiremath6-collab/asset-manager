@@ -39,6 +39,12 @@ Public market-cache display reads must not make every wealth page wait behind th
 
 **How to apply:** Use the dated last-good NAV snapshot for display while reloading in the background, share one in-flight reload, and bound the cold display wait. Preserve real NAV dates, stale-value warnings and statement fallback; never manufacture current values. Do not extend this display-only behavior to signed reviews or financial writes.
 
+The same warm-cache rule applies to persisted equity and FX quotes, but display mode must be explicit; ordinary review/history and scheduler readers retain their awaited initialization contract.
+
+**Why:** Production Dashboard reads spent 12–18 seconds in market overlays while the shared persisted quote loader was awaited by page reads despite already-loaded prices.
+
+**How to apply:** Reuse the loader's single-flight refresh, return only existing dated completed-close quotes for warm displays, and preserve cold initialization and strict financial-read semantics. This identifies a measured bottleneck, not proof that every slow page shares the same cause.
+
 Connection retention must exceed routine polling intervals, and populated-route tests must measure source-query fan-out rather than trusting an empty development database.
 
 **Why:** A short idle lifetime discarded public-cache connections between polls, while per-portfolio/per-statement fund reads could enqueue dozens of queries per navigation. Cache-only unit tests did not expose the latter.
