@@ -504,6 +504,17 @@ async function apply() {
     `);
     await client.query(`ALTER TABLE catalysts ENABLE ROW LEVEL SECURITY`);
 
+    // Tenant-owned broker accounts/transfers use their schema-declared policy
+    // as well as FORCE, so a connection that owns the tables cannot bypass it.
+    for (const table of ["broker_cash_accounts", "broker_cash_transfers"]) {
+      await client.query(`DROP POLICY IF EXISTS ${table}_tenant ON ${table}`);
+      await client.query(`CREATE POLICY ${table}_tenant ON ${table} FOR ALL
+        USING (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+
     // ── trade_transactions (manual buy/sell ledger) ──────────────────────────
     await client.query(`DROP POLICY IF EXISTS trade_transactions_select_policy ON trade_transactions`);
     await client.query(`DROP POLICY IF EXISTS trade_transactions_insert_policy ON trade_transactions`);

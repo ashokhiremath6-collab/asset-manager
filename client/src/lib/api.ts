@@ -2,6 +2,7 @@ import { uploadBankStatementPreview } from "./bank-statement-upload";
 import { queryClient } from "./queryClient";
 import { submitReviewedPmsStatement } from "./pms-statement-submit";
 import { fetchDashboardBridge } from "./dashboard-bridge-stream";
+import type { BrokerCashView } from "@shared/broker-cash";
 
 const API_BASE = "/api";
 const PMS_PARSE_TIMEOUT_MS = 105_000;
@@ -210,6 +211,18 @@ export type LinkSwitchTransactionsInput = {
 };
 
 export const api = {
+  // Kotak broker cash register
+  getKotakSecurities: (): Promise<BrokerCashView> => fetchAPI("/kotak-securities"),
+  openKotakSecurities: (data: unknown): Promise<BrokerCashView> =>
+    fetchAPI("/kotak-securities/opening", { method: "POST", body: JSON.stringify(data) }),
+  createKotakTransfer: (data: unknown): Promise<BrokerCashView> =>
+    fetchAPI("/kotak-securities/transfers", { method: "POST", body: JSON.stringify(data) }),
+  reverseKotakTransfer: (id: string, data: { requestId: string; reason: string }): Promise<BrokerCashView> =>
+    fetchAPI(`/kotak-securities/transfers/${encodeURIComponent(id)}/reverse`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
   getBankCashAccount: (id: string) => fetchAPI(`/bank-cash/${encodeURIComponent(id)}`),

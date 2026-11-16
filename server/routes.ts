@@ -148,6 +148,8 @@ import {
   latestBankBalancesByAccount,
 } from "./bank-cash-domain";
 import { persistBankStatementConfirmation } from "./bank-cash-store";
+import { loadBrokerCash, brokerToday } from "./broker-cash";
+import { registerBrokerCashRoutes } from "./broker-cash-routes";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { acquirePortfolioWriteLock, currentStateSnapshots } from "./portfolio-write-lock";
 import {
@@ -15922,6 +15924,7 @@ export async function registerRoutes(
       rawPromoterHoldings,
       rawIiflHoldings,
       rawBankCashRows,
+      rawBrokerCashRows,
       rawStfHoldings,
       decisions,
       watchlistItems,
@@ -15939,6 +15942,7 @@ export async function registerRoutes(
       storage.getEquityLineHoldings("IIFL", undefined, tenantId),
       withBankCashTenantDbContext(getUserId(req), tenantId,
         (tx) => bankAccountSummaries(tenantId, true, tx)),
+      withTenantDbContext(getUserId(req), tenantId, tx => loadBrokerCash(tx, tenantId)),
       storage.getEquityLineHoldings("STF", undefined, tenantId),
       storage.getDecisions(undefined, tenantId),
       storage.getWatchlist(undefined, tenantId),
@@ -15950,6 +15954,12 @@ export async function registerRoutes(
     // Family Summary. This excludes converted legacy CASH rows, retains only
     // genuinely unconverted legacy rows, and never treats foreign cash 1:1.
     const bankCashRows = rawBankCashRows.filter((row: any) => rowMatches(row.entityId));
+    const brokerCashRows = rawBrokerCashRows.filter(row => rowMatches(row.entityId)).map(row => ({
+      ...row, name: `Kotak Securities · ${row.tradingCode}`, currency: "INR",
+      currentValue: Number(row.balance), currentValueInr: Number(row.balance),
+      // This is a running ledger balance, not an independently uploaded mark.
+      balanceDate: brokerToday(), valuationDate: brokerToday(), source: "manual",
+    }));
     const dashboardBankCashCurrencies: string[] = Array.from(new Set<string>(
       bankCashRows
         .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
@@ -16113,6 +16123,7 @@ export async function registerRoutes(
       promoter: promoterHoldings,
       iifl: iiflHoldings,
       bankCash: cashHoldings.map((row: any) => ({ ...row, currency: "INR" })),
+      brokerCash: brokerCashRows,
       shortTermFunds: stfHoldings,
     }, canonicalRowRates.rates);
     const canonicalRowValue = new Map(
@@ -16190,6 +16201,7 @@ export async function registerRoutes(
     }));
     const livePricingWarnings: string[] = [];
     const dashboardValuationWarnings = [
+      ...brokerCashRows.flatMap(row => row.issues.map(issue => `Kotak Securities ${row.tradingCode}: ${issue}`)),
       ...dashboardExcludedBankCashCurrencies.map(currency => `Bank cash: ${currency}/INR rate is unavailable`),
       ...canonicalRows.excludedCurrencies.map(currency => `${currency}/INR rate is unavailable for some assets`),
     ];
@@ -16786,6 +16798,15 @@ export async function registerRoutes(
       });
     }
 
+    if (brokerCashRows.length) {
+      const brokerTotal = brokerCashRows.reduce((sum, row) => sum + row.currentValue, 0);
+      typeBreakdown["Kotak Securities"] = brokerTotal;
+      for (const row of brokerCashRows) addEntityValue(row.entityId, row.currentValue);
+      portfolioBreakdown.push({ name: "Kotak Securities", type: "BROKER_CASH",
+        value: brokerTotal, valueInr: brokerTotal, snapshotDate: brokerToday(),
+        currency: "INR", market: "India", fxRate: 1 });
+    }
+
     let stfTotal = 0;
     for (const sh of stfHoldings) {
       if (!rowNameMatches(sh.entityName)) continue;
@@ -16826,6 +16847,7 @@ export async function registerRoutes(
       IIFL: iiflHoldings.filter((row: any) => rowNameMatches(row.entityName)),
       CASH: (cashHoldings as any[]).filter((row: any) =>
         row.entityId ? rowMatches(row.entityId) : rowNameMatches(row.entityName)),
+      BROKER_CASH: brokerCashRows,
       STF: stfHoldings.filter((row: any) => rowNameMatches(row.entityName)),
       ALTERNATIVES: allHoldings.filter((row: any) => row.portfolioType === "ALTERNATIVES"),
     };
@@ -23070,6 +23092,7 @@ Respond with ONLY valid JSON:
   registerIiflHistoricalReportRoutes(app);
   registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
   registerBankCashRoutes(app);
+  registerBrokerCashRoutes(app);
   registerEquityBucketRoutes(app, "/api/short-term-funds", "STF");
 
   // ─── IIFL Statement Parse + Confirm ─────────────────────

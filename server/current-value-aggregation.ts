@@ -12,7 +12,7 @@ import {
 export type CanonicalAssetClass =
   | "Direct Equity" | "PMS" | "Mutual Funds" | "Private Investments"
   | "Private Equity" | "Insurance Investments" | "Debt Funds" | "Real Estate"
-  | "Fixed Income" | "Promoter Investments" | "IIFL" | "Bank Cash"
+  | "Fixed Income" | "Promoter Investments" | "IIFL" | "Bank Cash" | "Kotak Securities"
   | "Short Term Funds" | "LRS" | `Alternatives — ${string}`
   | "Alternatives (uncategorized)";
 
@@ -306,6 +306,7 @@ export type CanonicalRowsInput = {
   promoter?: any[];
   iifl?: any[];
   bankCash?: any[];
+  brokerCash?: any[];
   shortTermFunds?: any[];
 };
 
@@ -348,6 +349,7 @@ export function buildCanonicalRowSlices(
   add(input.promoter || [], "Promoter Investments", "PROMOTER", (r) => r.currentValue || 0);
   add(input.iifl || [], "IIFL", "IIFL", (r) => r.currentValue || 0);
   add(input.bankCash || [], "Bank Cash", "CASH", (r) => r.currentValue || 0);
+  add(input.brokerCash || [], "Kotak Securities", "BROKER_CASH", (r) => r.currentValue);
   add(input.shortTermFunds || [], "Short Term Funds", "STF", (r) => r.currentValue || 0);
   return { slices, excludedCurrencies: Array.from(excluded).sort() };
 }

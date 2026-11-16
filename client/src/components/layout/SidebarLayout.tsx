@@ -68,6 +68,7 @@ const PORTFOLIO_TYPES = [
   { type: "ALTERNATIVES", label: "Alternatives", icon: Layers, href: "/alternatives" },
   { type: "ART", label: "Art", icon: Palette, href: "/art" },
   { type: "BANK_CASH", label: "Bank Cash", icon: Banknote, href: "/bank-cash" },
+  { type: "KOTAK_SECURITIES", label: "Kotak Securities", icon: Banknote, href: "/kotak-securities" },
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },

@@ -73,6 +73,7 @@
 - [Alternative investment XIRR timing](alternative-xirr-timing.md) — income/repayments enter XIRR only through the latest dated valuation; later payments wait for a newer statement.
 - [Withholding tax accounting](withholding-tax-accounting.md) — store gross income, tax withheld, and net cash together; XIRR uses net while tax statements report all three by currency.
 - [Canonical bank aggregation](canonical-bank-aggregation.md) — every wealth total must use latest bank-account balances, not legacy CASH holding rows.
+- [Broker cash accounting](broker-cash-accounting.md) — sales remain with the broker; purchases use broker cash; actual bank transfers move both sides without changing wealth.
 - [Kotak statement evidence](kotak-statement-evidence.md) — export layouts reorder same-day entries; match exact economic rows and daily closes, not intermediate balances; absent types stay unknown.
 - [Bank PDF retention](bank-pdf-retention.md) — approved full-coverage PDF removal preserves financial history and audit receipts; incomplete and partial overlaps stay retained.
 - [Checked-out PostgreSQL clients](checked-out-postgres-clients.md) — long-held pool clients need their own error listeners and must be released with any connection/unlock error.

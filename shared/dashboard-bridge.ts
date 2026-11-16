@@ -5,6 +5,7 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   MUTUAL_FUND: "Mutual Funds",
   EQUITY_ETF: "Equity ETFs",
   BANK_CASH: "Bank Cash",
+  BROKER_CASH: "Kotak Securities",
   DEBT_FUND: "Debt Funds",
   FIXED_INCOME: "Fixed Income",
   PRIVATE_EQUITY: "Private Equity",

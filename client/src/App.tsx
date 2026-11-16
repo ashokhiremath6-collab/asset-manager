@@ -67,6 +67,7 @@ import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import { PromoterInvestments, IIFL, ShortTermFunds } from "@/pages/EquityHoldingsPage";
 import BankCash from "@/pages/BankCash";
+import KotakSecurities from "@/pages/KotakSecurities";
 import { AssetEntryProvider } from "@/components/AssetEntryMenu";
 import AuthPage from "@/pages/AuthPage";
 import ResetPasswordPage from "@/pages/ResetPasswordPage";
@@ -101,6 +102,7 @@ function Router() {
         <Route path="/promoter-investments" component={PromoterInvestments} />
         <Route path="/iifl" component={IIFL} />
         <Route path="/bank-cash" component={BankCash} />
+        <Route path="/kotak-securities" component={KotakSecurities} />
         <Route path="/short-term-funds" component={ShortTermFunds} />
         <Route path="/simulations" component={Simulations} />
         <Route path="/simulations/:id" component={SimulationDetail} />

@@ -1681,6 +1681,54 @@ export type EquityLineHolding = typeof equityLineHoldings.$inferSelect;
 export type InsertEquityLineHolding = z.infer<typeof insertEquityLineHoldingSchema>;
 
 // ─── Bank & Cash Accounts ──────────────────────────────────────────────────
+// Broker cash is not a bank account or an equity holding. Its opening balance
+// is immutable; subsequent trades are projected from the existing trade ledger.
+export const brokerCashAccounts = pgTable("broker_cash_accounts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  tradingCode: text("trading_code").notNull(),
+  openingDate: text("opening_date").notNull(),
+  openingBalance: numeric("opening_balance", { precision: 20, scale: 2 }).notNull(),
+  includeManualTrades: boolean("include_manual_trades").notNull().default(true),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [
+  uniqueIndex("uq_broker_cash_code").on(t.tenantId, t.tradingCode),
+  uniqueIndex("uq_broker_cash_entity").on(t.tenantId, t.entityId),
+  pgPolicy("broker_cash_accounts_tenant", {
+    for: "all",
+    using: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+    withCheck: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+  }),
+]).enableRLS();
+
+export const brokerCashTransfers = pgTable("broker_cash_transfers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  accountId: varchar("account_id").notNull().references(() => brokerCashAccounts.id),
+  bankAccountId: varchar("bank_account_id").notNull().references(() => bankCashAccounts.id),
+  date: text("date").notNull(),
+  direction: text("direction").notNull(),
+  amount: numeric("amount", { precision: 20, scale: 2 }).notNull(),
+  reference: text("reference").notNull(),
+  requestId: varchar("request_id").notNull(),
+  bankAlreadyIncluded: boolean("bank_already_included").notNull(),
+  bankBalanceId: varchar("bank_balance_id"),
+  reversalOf: varchar("reversal_of"),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [
+  uniqueIndex("uq_broker_transfer_request").on(t.tenantId, t.requestId),
+  uniqueIndex("uq_broker_transfer_reference").on(t.tenantId, t.accountId, t.reference),
+  uniqueIndex("uq_broker_transfer_reversal").on(t.tenantId, t.reversalOf),
+  pgPolicy("broker_cash_transfers_tenant", {
+    for: "all",
+    using: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+    withCheck: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+  }),
+]).enableRLS();
+
 // Account identifiers are retained only for the reviewed account record. Statement
 // files and extracted text are deliberately never persisted.
 export const bankCashAccounts = pgTable("bank_cash_accounts", {
