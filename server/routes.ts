@@ -186,6 +186,7 @@ import {
   validateStockCategoryAllocations,
 } from "./stock-categories";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
+import { researchIdentity } from "./research-identity";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { buildValuationMark } from "@shared/valuation-mark";
@@ -15173,18 +15174,58 @@ export async function registerRoutes(
   });
 
   // ─── Financial Data ─────────────────────────────────
+  async function getResearchIdentity(company: any, market: "India" | "LRS") {
+    // Reuse the same approved identity directory as owned-stock valuations.
+    // This is a read-time overlay, not a change to holdings or global aliases.
+    const resolver = await loadSecurityQuoteResolver();
+    const holding = { ...company, companyName: company.name };
+    const security = resolveSecurityFromDatabase(holding, resolver);
+    if (security && security.status !== "listed") {
+      return { ticker: null, exchange: company.exchange, market: company.market || market };
+    }
+    const ticker = resolveDatabaseFirstQuoteSymbol(holding, resolver, market === "India" ? "India" : company.market);
+    return researchIdentity(
+      ticker ? { ...company, ticker } : company,
+      market,
+      getCompanyTickerMap(),
+    );
+  }
+
+  app.get("/api/companies/:id/research-identity", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+      const market = req.query.market === "LRS" ? "LRS" : "India";
+      const identity = await getResearchIdentity(company, market);
+      res.json({
+        ...identity,
+        ...(!identity.ticker ? { message: "We could not identify a verified research symbol yet. Your holdings and saved research have not changed." } : {}),
+      });
+    } catch {
+      res.status(500).json({ message: "Research lookup is temporarily unavailable. Please retry." });
+    }
+  });
+
   app.get("/api/companies/:id/metrics", async (req: Request, res: Response) => {
     try {
       const company = await storage.getCompany(param(req, "id"));
-      if (!company?.ticker) {
+      const researchMarket = req.query.market === "India" || req.query.market === "LRS"
+        ? req.query.market : null;
+      if (researchMarket) {
+        const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      }
+      const identity = company && researchMarket
+        ? await getResearchIdentity(company, researchMarket) : company;
+      if (!company || !identity?.ticker) {
         res.json({ error: "No ticker configured for this company" });
         return;
       }
       const screenerMap = getScreenerTickerMap();
-      const screenerTicker = screenerMap[company.ticker] || undefined;
-      const inferredMarket = company.market ||
-        (isIndianTicker(company.ticker) ? "India" : "US");
-      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name, inferredMarket);
+      const screenerTicker = screenerMap[identity.ticker] || undefined;
+      const inferredMarket = identity.market ||
+        (isIndianTicker(identity.ticker) ? "India" : "US");
+      const metrics = await getStockMetrics(identity.ticker, screenerTicker, company.name, inferredMarket);
       res.json(metrics);
     } catch (err: any) {
       res.status(500).json({ error: err.message });

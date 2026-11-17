@@ -123,7 +123,8 @@ const OTHER_NAV_ITEMS = [
   { label: "Portfolio Intelligence", icon: Brain, href: "/portfolio-intelligence" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
   { label: "Rebalancing", icon: Scale, href: "/rebalancing" },
-  { label: "Research", icon: Search, href: "/research" },
+  { label: "Equity Research India", icon: Search, href: "/research" },
+  { label: "Equity Research LRS", icon: Globe, href: "/research-lrs" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Settings", icon: Settings, href: "/settings" },
   { label: "Sharing & Access", icon: Share2, href: "/sharing" },
@@ -498,7 +499,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
         <div className="pt-2 border-t border-sidebar-border/30 mt-2">
           {OTHER_NAV_ITEMS.map((item) => {
-            const isActive = location === item.href;
+            const isActive = location === item.href || location.startsWith(`${item.href}/`);
             return (
               <Link key={item.href} href={item.href}>
                 <div

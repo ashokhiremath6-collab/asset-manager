@@ -99,7 +99,18 @@ interface PortfolioGroup {
   companyIds: string[];
 }
 
-export default function Research() {
+function belongsToResearchMarket(value: unknown, market: "India" | "LRS") {
+  const normalized = String(value || "").trim().toLowerCase();
+  const isIndia = !normalized || normalized === "india" || normalized === "in";
+  return market === "India" ? isIndia : !!normalized && !isIndia;
+}
+
+function researchPathWithSearch(path: string, search: string) {
+  if (!search) return path;
+  return `${path}${search.startsWith("?") ? search : `?${search}`}`;
+}
+
+export default function Research({ market = "India" }: { market?: "India" | "LRS" }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const searchString = useSearch();
@@ -144,7 +155,13 @@ export default function Research() {
 
   const allCompanies = bulkData || [];
 
-  const allGroups = (portfolioGroups || []).sort((a, b) => {
+  const marketGroups = (portfolioGroups || []).filter((group) => {
+    if (market === "LRS") return group.portfolioType === "FOREIGN_STOCKS";
+    return group.portfolioType !== "FOREIGN_STOCKS" &&
+      (!group.market || !/^(lrs|foreign|us|usa|united states|global)$/i.test(group.market));
+  });
+
+  const allGroups = marketGroups.sort((a, b) => {
     const pa = TYPE_PRIORITY[a.portfolioType] || 99;
     const pb = TYPE_PRIORITY[b.portfolioType] || 99;
     if (pa !== pb) return pa - pb;
@@ -186,7 +203,7 @@ export default function Research() {
         if (match) setSelectedCompany(match);
       }).catch(() => {});
     }
-  }, [searchString]);
+  }, [searchString, market]);
 
   useEffect(() => {
     if (!searchString || selectedCompany) return;
@@ -216,7 +233,7 @@ export default function Research() {
         if (topTabs.length > 0 && !activeTab) setActiveTab(topTabs[0].id);
       }
     }
-  }, [searchString, allCompanies, allMfCompanyDetails.length, selectedCompany, isLoading]);
+  }, [searchString, market, allCompanies, allMfCompanyDetails.length, selectedCompany, isLoading]);
 
   const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
   const [activeForeignSubTab, setActiveForeignSubTab] = useState<string | null>(null);
@@ -341,16 +358,50 @@ export default function Research() {
     return (mfGroups || []).some(g => g.companyIds.includes(companyId));
   };
 
+  useEffect(() => {
+    if (!selectedCompany) return;
+    const selectedMarket = String(selectedCompany.market || "").toLowerCase();
+    const isKnownForeign = (portfolioGroups || []).some((group) =>
+      group.portfolioType === "FOREIGN_STOCKS" && group.companyIds.includes(selectedCompany.id)
+    );
+    const isKnownIndian = (portfolioGroups || []).some((group) =>
+      group.portfolioType !== "FOREIGN_STOCKS" && group.companyIds.includes(selectedCompany.id)
+    );
+    const isClearlyForeign = (!!selectedMarket && !["india", "in"].includes(selectedMarket)) || isKnownForeign;
+    const isClearlyIndian = ["india", "in"].includes(selectedMarket) || isKnownIndian;
+    if (market === "India" && isClearlyForeign) {
+      setLocation(researchPathWithSearch("/research-lrs", searchString));
+    } else if (market === "LRS" && isClearlyIndian) {
+      setLocation(researchPathWithSearch("/research", searchString));
+    }
+  }, [selectedCompany, market, searchString, portfolioGroups, setLocation]);
+
   if (selectedCompany) {
     const fromParam = new URLSearchParams(searchString || "").get("from");
+    const selectedMarket = String(selectedCompany.market || "").toLowerCase();
+    const isKnownForeign = (portfolioGroups || []).some((group) =>
+      group.portfolioType === "FOREIGN_STOCKS" && group.companyIds.includes(selectedCompany.id)
+    );
+    const isKnownIndian = (portfolioGroups || []).some((group) =>
+      group.portfolioType !== "FOREIGN_STOCKS" && group.companyIds.includes(selectedCompany.id)
+    );
+    const isWrongMarket = (market === "India" && ((!!selectedMarket && !["india", "in"].includes(selectedMarket)) || isKnownForeign)) ||
+      (market === "LRS" && (["india", "in"].includes(selectedMarket) || isKnownIndian));
+    if (isWrongMarket) {
+      return null;
+    }
     const onBack = () => {
       setSelectedCompany(null);
-      setLocation(fromParam || "/research");
+      const fromResearch = !!fromParam && fromParam.startsWith("/research");
+      const fromMatchesMarket = market === "LRS"
+        ? !!fromParam && fromParam.startsWith("/research-lrs")
+        : !!fromParam && fromParam.startsWith("/research") && !fromParam.startsWith("/research-lrs");
+      setLocation(fromParam && (!fromResearch || fromMatchesMarket) ? fromParam : (market === "LRS" ? "/research-lrs" : "/research"));
     };
     if (isMutualFundCompany(selectedCompany.id)) {
       return <MutualFundDossier company={selectedCompany} onBack={onBack} />;
     }
-    return <CompanyDossier company={selectedCompany} onBack={onBack} />;
+    return <CompanyDossier key={`${selectedCompany.id}-${market}`} company={selectedCompany} onBack={onBack} market={market} />;
   }
 
   const displayCompanies = !activeTab ? []
@@ -365,7 +416,7 @@ export default function Research() {
     <div className="space-y-4 animate-in fade-in duration-300">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
+          <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Equity Research {market}</h2>
           <p className="text-sm text-muted-foreground">Live financial metrics by portfolio</p>
         </div>
         <Button variant="outline" size="sm" onClick={handleForceRefresh} disabled={isFetching} data-testid="button-refresh-metrics">
@@ -380,7 +431,7 @@ export default function Research() {
             <span className="font-medium text-amber-800 dark:text-amber-300">&ldquo;{deepLinkFilter}&rdquo;</span>
             <span className="text-amber-700 dark:text-amber-400"> is not tracked as a researchable security — it may be a fund, a bond, or a non-equity instrument. Showing all portfolios below.</span>
           </div>
-          <button onClick={() => { setDeepLinkFilter(""); setLocation("/research"); }} className="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300 font-bold leading-none" aria-label="Dismiss">✕</button>
+          <button onClick={() => { setDeepLinkFilter(""); setLocation(market === "LRS" ? "/research-lrs" : "/research"); }} className="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300 font-bold leading-none" aria-label="Dismiss">✕</button>
         </div>
       )}
 
@@ -491,6 +542,7 @@ export default function Research() {
             isResearchedTab={activeTab === "__researched_equity__"}
             portfolioGroups={allGroups}
             allCompanies={allCompanies}
+            market={market}
           />
         )
       ) : viewMode === "marketcap" ? (
@@ -947,7 +999,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
   );
 }
 
-function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter, isResearchedTab, portfolioGroups, allCompanies: allCompaniesFromProps }: {
+function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter, isResearchedTab, portfolioGroups, allCompanies: allCompaniesFromProps, market = "India" }: {
   companies: any[];
   isLoading: boolean;
   isError: boolean;
@@ -956,6 +1008,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
   isResearchedTab?: boolean;
   portfolioGroups?: any[];
   allCompanies?: any[];
+  market?: "India" | "LRS";
 }) {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -1015,7 +1068,8 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
       try {
         const results = await api.searchSecurities(q) as any[];
         if (cancelled) return;
-        const top = (results || []).slice(0, 3);
+        const scopedResults = (results || []).filter((result: any) => belongsToResearchMarket(result.market, market));
+        const top = scopedResults.slice(0, 3);
         if (top.length === 0) { setAdhocRows([]); setAdhocLoading(false); return; }
         const rows = await Promise.all(top.map(async (r: any) => {
           try {
@@ -1030,7 +1084,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
       }
     }, 450);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [searchFilter, companies]);
+  }, [searchFilter, companies, market]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -1098,7 +1152,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                       if (lookupQuery.trim()) {
                         setLookupSearching(true);
                         api.searchSecurities(lookupQuery.trim()).then((results: any) => {
-                          setLookupResults(results || []);
+                          setLookupResults((results || []).filter((result: any) => belongsToResearchMarket(result.market, market)));
                         }).catch(() => {
                           toast({ title: "Search failed", variant: "destructive" });
                         }).finally(() => setLookupSearching(false));
@@ -1116,7 +1170,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                   if (!lookupQuery.trim()) return;
                   setLookupSearching(true);
                   api.searchSecurities(lookupQuery.trim()).then((results: any) => {
-                    setLookupResults(results || []);
+                    setLookupResults((results || []).filter((result: any) => belongsToResearchMarket(result.market, market)));
                   }).catch(() => {
                     toast({ title: "Search failed", variant: "destructive" });
                   }).finally(() => setLookupSearching(false));
@@ -1200,7 +1254,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   Search for any stock by name or ticker to add it for research tracking.
                   <br />
-                  <span className="text-[10px]">Live financial metrics will be auto-populated from Yahoo Finance.</span>
+                  <span className="text-[10px]">Live financial metrics will be added when available.</span>
                 </div>
               )}
             </div>
@@ -1393,62 +1447,48 @@ function fmtTxnDate(iso: string) {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-function CompanyDossier({ company: initialCompany, onBack }: { company: any; onBack: () => void }) {
+function CompanyDossier({ company: initialCompany, onBack, market }: { company: any; onBack: () => void; market: "India" | "LRS" }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [company, setCompany] = useState(initialCompany);
   const [, navigate] = useLocation();
-  const [resolving, setResolving] = useState(false);
-  const [manualTicker, setManualTicker] = useState("");
-  const [savingTicker, setSavingTicker] = useState(false);
+  const { data: resolvedIdentity, isLoading: identityLoading, isError: identityError, refetch: retryIdentity } = useQuery({
+    queryKey: ["research-identity", company.id, market],
+    queryFn: async () => {
+      const response = await fetch(`/api/companies/${encodeURIComponent(company.id)}/research-identity?market=${encodeURIComponent(market)}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error(`Identity lookup failed (${response.status})`);
+      return response.json();
+    },
+    enabled: !company.ticker,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (!company.ticker && resolvedIdentity?.ticker) {
+      setCompany((current: any) => ({
+        ...current,
+        ticker: resolvedIdentity.ticker,
+        exchange: resolvedIdentity.exchange || current.exchange,
+        market: resolvedIdentity.market || current.market,
+      }));
+    }
+  }, [company.ticker, resolvedIdentity]);
+
   const companyCurrency = detectCurrencyFromTicker(company.ticker, company.exchange);
 
-  const handleResolveTicker = async () => {
-    setResolving(true);
-    try {
-      const updated = await api.resolveCompanyTicker(company.id);
-      if (updated?.ticker) {
-        setCompany(updated);
-        queryClient.invalidateQueries({ queryKey: ["metrics", company.id] });
-        toast({ title: `Ticker resolved: ${updated.ticker}`, description: "Live metrics will now load." });
-      } else {
-        toast({ title: "Could not resolve ticker", description: updated?.message || "No match found on Yahoo Finance.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Resolution failed", variant: "destructive" });
-    } finally {
-      setResolving(false);
-    }
-  };
-
-  const handleSaveManualTicker = async () => {
-    const t = manualTicker.trim().toUpperCase();
-    if (!t) return;
-    setSavingTicker(true);
-    try {
-      const isNSE = t.endsWith(".NS");
-      const isBSE = t.endsWith(".BO");
-      const isIndian = isNSE || isBSE;
-      const exchange = isBSE ? "BSE" : isNSE ? "NSE" : "US";
-      const market = isIndian ? "India" : "US";
-      const updated = await api.updateCompany(company.id, { ticker: t, exchange, market });
-      if (updated) {
-        setCompany({ ...company, ticker: t, exchange, market });
-        queryClient.invalidateQueries({ queryKey: ["metrics", company.id] });
-        setManualTicker("");
-        toast({ title: `Ticker set: ${t}`, description: "Live metrics will now load." });
-      }
-    } catch {
-      toast({ title: "Failed to save ticker", variant: "destructive" });
-    } finally {
-      setSavingTicker(false);
-    }
-  };
-
   const { data: metrics, isLoading: metricsLoading } = useQuery({
-    queryKey: ["metrics", company.id],
-    queryFn: () => api.getCompanyMetrics(company.id),
-    enabled: !!company.ticker,
+    queryKey: ["metrics", company.id, market],
+    queryFn: async () => {
+      const response = await fetch(`/api/companies/${encodeURIComponent(company.id)}/metrics?market=${encodeURIComponent(market)}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error(`Metrics request failed (${response.status})`);
+      return response.json();
+    },
+    enabled: !!company.ticker || !!resolvedIdentity?.ticker,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -1813,28 +1853,29 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
         <TabsContent value="metrics" className="mt-4">
           {!company.ticker ? (
             <Card><CardContent className="py-8 flex flex-col items-center gap-4 text-center max-w-sm mx-auto">
-              <p className="text-sm text-muted-foreground">No ticker linked — live metrics cannot be fetched for this instrument.</p>
-              <div className="w-full space-y-2">
-                <p className="text-xs font-medium text-left">Enter ticker manually (e.g. TSM, CRWD, NVDA)</p>
-                <div className="flex gap-2">
-                  <Input
-                    className="font-mono uppercase text-sm h-8"
-                    placeholder="e.g. TSM"
-                    value={manualTicker}
-                    onChange={(e) => setManualTicker(e.target.value.toUpperCase())}
-                    onKeyDown={(e) => e.key === "Enter" && handleSaveManualTicker()}
-                  />
-                  <Button size="sm" onClick={handleSaveManualTicker} disabled={!manualTicker.trim() || savingTicker} className="shrink-0">
-                    {savingTicker ? "Saving…" : "Save"}
+              {identityLoading ? (
+                <>
+                  <RefreshCw className="size-5 animate-spin text-muted-foreground" />
+                  <div>
+                    <p className="text-sm font-medium">Checking verified symbol references</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Checking references for {company.name} in {market} research.</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <p className="text-sm font-medium">No verified symbol reference is available yet</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {identityError
+                        ? "The lookup could not be completed. Try again in a moment."
+                        : resolvedIdentity?.message || `No matching ${market} listing was found for ${company.name}.`}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => retryIdentity()} disabled={identityLoading}>
+                    <RefreshCw className="mr-1.5 size-3.5" /> Check references again
                   </Button>
-                </div>
-              </div>
-              <div className="w-full border-t pt-3 flex flex-col items-center gap-2">
-                <Button size="sm" variant="ghost" onClick={handleResolveTicker} disabled={resolving} className="text-xs text-muted-foreground">
-                  {resolving ? <><RefreshCw className="mr-1.5 h-3 w-3 animate-spin" />Searching Yahoo Finance…</> : <><RefreshCw className="mr-1.5 h-3 w-3" />Try Auto-Resolve</>}
-                </Button>
-                <p className="text-[11px] text-muted-foreground">Searches Yahoo Finance by company name</p>
-              </div>
+                </>
+              )}
             </CardContent></Card>
           ) : metricsLoading && !company.metrics ? (
             <div className="grid gap-4 md:grid-cols-3">

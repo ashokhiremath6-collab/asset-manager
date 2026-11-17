@@ -106,7 +106,8 @@ function Router() {
         <Route path="/short-term-funds" component={ShortTermFunds} />
         <Route path="/simulations" component={Simulations} />
         <Route path="/simulations/:id" component={SimulationDetail} />
-        <Route path="/research" component={Research} />
+        <Route path="/research">{() => <Research key="research-india" market="India" />}</Route>
+        <Route path="/research-lrs">{() => <Research key="research-lrs" market="LRS" />}</Route>
         <Route path="/opportunities" component={Opportunities} />
         <Route path="/watchlist" component={Watchlist} />
         <Route path="/journal" component={Journal} />
