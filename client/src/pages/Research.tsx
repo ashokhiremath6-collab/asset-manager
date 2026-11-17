@@ -28,6 +28,7 @@ import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyF
 import MutualFundDossier from "@/components/MutualFundDossier";
 import ResearchReportsTab from "@/components/ResearchReportsTab";
 import { ValuationStatus } from "@/components/ValuationStatus";
+import ScreenerPriceChart from "@/components/ScreenerPriceChart";
 
 function parseResearchNavDate(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -1851,6 +1852,11 @@ function CompanyDossier({ company: initialCompany, onBack, market }: { company: 
         )}
 
         <TabsContent value="metrics" className="mt-4">
+          {market === "India" && company.ticker && (
+            <div className="mb-4">
+              <ScreenerPriceChart companyId={String(company.id)} companyName={company.name} />
+            </div>
+          )}
           {!company.ticker ? (
             <Card><CardContent className="py-8 flex flex-col items-center gap-4 text-center max-w-sm mx-auto">
               {identityLoading ? (

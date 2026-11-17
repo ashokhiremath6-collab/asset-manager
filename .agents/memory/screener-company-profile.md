@@ -26,3 +26,13 @@ user string.
 already-fetched Screener HTML in getScreenerHistoricals (no extra request) and also
 populate the foreign path from Yahoo `assetProfile.longBusinessSummary` — including the
 sparse-history partial-return branch, which is easy to forget.
+
+**Chart identity rule:** Screener exposes both a company ID and a warehouse ID on
+the same page. Its price-chart requests use the company ID, not the warehouse ID.
+
+**Why:** Both numbers can be valid chart identifiers, but the warehouse number can
+silently return another issuer's price series instead of an error.
+
+**How to apply:** Derive chart identity from the resolved issuer's page and test
+with deliberately different company and warehouse IDs. Attribute the series to
+Screener; do not silently substitute another price provider on failure.
