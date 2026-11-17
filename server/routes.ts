@@ -188,6 +188,7 @@ import {
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { researchIdentity } from "./research-identity";
 import { getScreenerPriceHistory, SCREENER_CHART_PERIODS } from "./screener-price-history";
+import { getLrsPriceHistory } from "./lrs-price-history";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { buildValuationMark } from "@shared/valuation-mark";
@@ -15194,6 +15195,7 @@ export async function registerRoutes(
 
   app.get("/api/companies/:id/price-history", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const market = req.query.market === "LRS" ? "LRS" : "India";
     const days = req.query.days === undefined ? 365 : Number(req.query.days);
     if (!SCREENER_CHART_PERIODS.has(days)) {
       res.status(400).json({ message: "Choose a supported chart period." }); return;
@@ -15201,14 +15203,20 @@ export async function registerRoutes(
     try {
       const company = await storage.getCompany(param(req, "id"));
       if (!company) { res.status(404).json({ message: "Company not found" }); return; }
-      const identity = await getResearchIdentity(company, "India");
+      const identity = await getResearchIdentity(company, market);
+      if (market === "LRS") {
+        if (!identity.ticker || isIndianTicker(identity.ticker)) {
+          res.status(422).json({ message: "A verified international stock identity is needed for this chart." }); return;
+        }
+        res.json(await getLrsPriceHistory(identity.ticker, days)); return;
+      }
       if (!identity.ticker || !isIndianTicker(identity.ticker)) {
         res.status(422).json({ message: "A verified Indian stock identity is needed for Screener's chart." }); return;
       }
       const slug = getScreenerTickerMap()[identity.ticker] || identity.ticker.replace(/\.(NS|BO)$/i, "");
       res.json(await getScreenerPriceHistory(slug, days));
     } catch {
-      res.status(502).json({ message: "Screener's price history could not be loaded. Please retry shortly." });
+      res.status(502).json({ message: `${market === "LRS" ? "Yahoo Finance" : "Screener"} price history could not be loaded. Please retry shortly.` });
     }
   });
 

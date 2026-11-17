@@ -23,6 +23,8 @@ const PERIODS = [
   { label: "All", days: 10000 },
 ] as const;
 
+const INTL_CURRENCIES = new Set(["USD", "EUR", "GBP", "JPY", "HKD", "SGD", "CHF", "AUD", "CAD"]);
+
 interface PricePoint {
   date: string;
   price: number;
@@ -31,7 +33,7 @@ interface PricePoint {
 interface PriceHistory {
   source: string;
   sourceUrl: string;
-  currency: "INR";
+  currency: string;
   points: PricePoint[];
   asOf: string;
   days: number;
@@ -41,8 +43,37 @@ interface ChartPoint extends PricePoint {
   timestamp: number;
 }
 
-function formatRupees(value: number) {
-  return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+function formatPrice(value: number, currency: string) {
+  const code = currency.trim();
+  const normalizedCode = code.toUpperCase();
+  if (normalizedCode === "INR") {
+    return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  }
+
+  const formattedNumber = value.toLocaleString("en", { maximumFractionDigits: 2 });
+
+  // Yahoo may report UK and South African prices in their native minor units.
+  // Keep those values untouched and make the unit explicit.
+  if (code === "GBp" || normalizedCode === "GBX" || code === "GBx") {
+    return `${code} ${formattedNumber}`;
+  }
+  if (normalizedCode === "ZAC") {
+    return `${code} ${formattedNumber}`;
+  }
+
+  if (!INTL_CURRENCIES.has(normalizedCode)) {
+    return `${code || "Unknown currency"} ${formattedNumber}`;
+  }
+
+  try {
+    return new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: normalizedCode,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${code || "Unknown currency"} ${formattedNumber}`;
+  }
 }
 
 function formatDate(value: string | number, year = false) {
@@ -54,27 +85,32 @@ function formatDate(value: string | number, year = false) {
       : { day: "numeric", month: "short", year: "numeric" });
 }
 
-function PriceTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: ChartPoint }> }) {
+function PriceTooltip({ active, payload, currency }: {
+  active?: boolean;
+  payload?: Array<{ payload: ChartPoint }>;
+  currency: string;
+}) {
   if (!active || !payload?.length) return null;
   const point = payload[0].payload;
   return (
     <div className="rounded-md border bg-popover px-3 py-2 shadow-md">
       <p className="text-xs text-muted-foreground">{formatDate(point.date)}</p>
-      <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">{formatRupees(point.price)}</p>
+      <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">{formatPrice(point.price, currency)}</p>
     </div>
   );
 }
 
-export default function ScreenerPriceChart({ companyId, companyName }: {
+export default function ScreenerPriceChart({ companyId, companyName, market = "India" }: {
   companyId: string;
   companyName: string;
+  market?: "India" | "LRS";
 }) {
   const [period, setPeriod] = useState<number>(365);
   const { data, error, isLoading, refetch, isFetching } = useQuery<PriceHistory>({
-    queryKey: ["screener-price-history", companyId, period],
+    queryKey: ["screener-price-history", companyId, period, market],
     queryFn: async ({ signal }) => {
       const response = await fetch(
-        `/api/companies/${encodeURIComponent(companyId)}/price-history?days=${period}`,
+        `/api/companies/${encodeURIComponent(companyId)}/price-history?days=${period}&market=${market}`,
         { credentials: "include", signal },
       );
       const body = await response.json();
@@ -90,6 +126,12 @@ export default function ScreenerPriceChart({ companyId, companyName }: {
   const points: ChartPoint[] = (data?.points || [])
     .filter((point) => Number.isFinite(point.price) && Number.isFinite(Date.parse(`${point.date}T00:00:00Z`)))
     .map((point) => ({ ...point, timestamp: Date.parse(`${point.date}T00:00:00Z`) }));
+  const currency = data?.currency || (market === "India" ? "INR" : "");
+  const subtitle = market === "India"
+    ? `${companyName} · Screener price series in INR`
+    : data?.currency
+      ? `${companyName} · ${data.source || "Market"} price series in ${data.currency}`
+      : `${companyName} · Native-currency price series`;
 
   return (
     <Card className="overflow-hidden">
@@ -97,7 +139,7 @@ export default function ScreenerPriceChart({ companyId, companyName }: {
         <div>
           <CardTitle className="text-base">Share price history</CardTitle>
           <p className="mt-1 text-xs text-muted-foreground">
-            {companyName} · Screener price series in INR
+            {subtitle}
           </p>
         </div>
         <div className="flex max-w-full gap-1 overflow-x-auto pb-1" aria-label="Price history period">
@@ -145,7 +187,7 @@ export default function ScreenerPriceChart({ companyId, companyName }: {
           <>
             <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="font-mono text-lg font-semibold tracking-tight">
-                {formatRupees(points[points.length - 1].price)}
+                {formatPrice(points[points.length - 1].price, currency)}
               </p>
               {data?.asOf && <p className="text-xs text-muted-foreground">As of {formatDate(data.asOf)}</p>}
             </div>
@@ -169,13 +211,13 @@ export default function ScreenerPriceChart({ companyId, companyName }: {
                   <YAxis
                     dataKey="price"
                     domain={["auto", "auto"]}
-                    tickFormatter={formatRupees}
+                    tickFormatter={(value: number) => formatPrice(value, currency)}
                     tick={{ fontSize: 11 }}
                     tickLine={false}
                     axisLine={false}
                     width={74}
                   />
-                  <Tooltip content={<PriceTooltip />} />
+                  <Tooltip content={<PriceTooltip currency={currency} />} />
                   <Line
                     type="linear"
                     dataKey="price"
@@ -196,7 +238,7 @@ export default function ScreenerPriceChart({ companyId, companyName }: {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 >
-                  Source: {data.source || "Screener.in"}
+                  Source: {data.source || (market === "India" ? "Screener.in" : "Yahoo Finance")}
                   <ArrowUpRight className="size-3" />
                   <span className="sr-only">(opens in a new tab)</span>
                 </a>

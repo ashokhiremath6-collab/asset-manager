@@ -1852,9 +1852,9 @@ function CompanyDossier({ company: initialCompany, onBack, market }: { company: 
         )}
 
         <TabsContent value="metrics" className="mt-4">
-          {market === "India" && company.ticker && (
+          {company.ticker && (
             <div className="mb-4">
-              <ScreenerPriceChart companyId={String(company.id)} companyName={company.name} />
+              <ScreenerPriceChart companyId={String(company.id)} companyName={company.name} market={market} />
             </div>
           )}
           {!company.ticker ? (
