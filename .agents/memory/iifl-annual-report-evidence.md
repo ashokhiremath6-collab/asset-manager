@@ -5,6 +5,8 @@ description: How to interpret historical IIFL / 360 ONE Portfolio Analysis Repor
 
 The user stated on 2026-11-18 that the IIFL investments with identical displayed purchase dates were purchased more than four years earlier. Their exact acquisition dates remain unconfirmed.
 
+The user also reported that these purchase dates were correct previously. Treat the changed display as a reported regression, not simply missing original data; the specific event that displaced the correct dates has not been established.
+
 **Why:** A recent valuation date cannot represent these original purchases. Preventing future import mistakes does not recover the existing acquisition dates.
 
 **How to apply:** Investigate retained original acquisition evidence and prior saved dates before requesting re-entry. Do not infer a common purchase date or rewrite financial history from the approximate age.
