@@ -7,6 +7,8 @@ The user stated on 2026-11-18 that the IIFL investments with identical displayed
 
 The user also reported that these purchase dates were correct previously. Treat the changed display as a reported regression, not simply missing original data; the specific event that displaced the correct dates has not been established.
 
+The user explicitly confirmed that no fresh upload preceded the incorrect dates. Do not attribute this incident to a new import. Treat it as a reported data-integrity regression and distinguish changed stored data from incorrect read-time date selection before naming the cause.
+
 **Why:** A recent valuation date cannot represent these original purchases. Preventing future import mistakes does not recover the existing acquisition dates.
 
 **How to apply:** Investigate retained original acquisition evidence and prior saved dates before requesting re-entry. Do not infer a common purchase date or rewrite financial history from the approximate age.
