@@ -3630,7 +3630,13 @@ export async function registerRoutes(
     dashboardResponseCache.invalidateTenant(tenantId);
     lrsReadCache.invalidateTenant(tenantId);
   });
-  registerInvestorAccessRoutes(app);
+  registerInvestorAccessRoutes(app, async () => {
+    const resolver = await loadSecurityQuoteResolver();
+    return {
+      resolveSymbol: (holding, market) => resolveDatabaseFirstQuoteSymbol(holding, resolver, market),
+      getQuotes: symbols => getLiveQuotes(symbols, true),
+    };
+  });
   registerImportDraftRoutes(app, { userId: getUserId, unlock: unlockReqPdfs });
   registerHoldingCorrectionRoutes(app);
   await seedEntities();

@@ -9,6 +9,7 @@ import { isCanonicalPortfolio, projectCanonicalPortfolios, selectCanonicalSnapsh
 import { buildMfLiveNavOverlay } from "./mfLiveNav";
 import { investorOwnsRow } from "./investor-access-policy";
 import type { TenantDbTx } from "./tenantContext";
+import { valueInvestorStocks, type InvestorStockPricing } from "./investor-stock-valuation";
 
 const number = (value: unknown): number | null =>
   value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -30,7 +31,7 @@ export function investorPosition(
   };
 }
 
-export async function readInvestorPortfolio(tx: TenantDbTx, tenantId: string, entityId: string) {
+export async function readInvestorPortfolio(tx: TenantDbTx, tenantId: string, entityId: string, stockPricing?: InvestorStockPricing) {
   const [entity] = await tx.select({ id: schema.entities.id, name: schema.entities.name }).from(schema.entities)
     .where(and(eq(schema.entities.tenantId, tenantId), eq(schema.entities.id, entityId)));
   if (!entity) return null;
@@ -138,13 +139,17 @@ export async function readInvestorPortfolio(tx: TenantDbTx, tenantId: string, en
           valuationDate: entry.latest.asOfDate, reportedXirr: entry.latest.rSI });
         continue;
       }
-      for (const h of owned) {
+      const displayHoldings = p.type === "DIRECT_EQUITY" && stockPricing
+        ? await valueInvestorStocks(owned, p, entry.latest.asOfDate, stockPricing) : owned;
+      for (const h of displayHoldings) {
         const hit = p.type === "MUTUAL_FUND" && (h.currency || p.currency || "INR") === "INR" && h.quantity > 0 ? navs.lookup(h) : null;
+        const marketPriced = h.valuation?.source === "market-close";
         add(category === "Direct Stocks" && isEquityEtfHolding(h) ? "Equity ETFs" : category, h, {
           name: h.companyName, section: p.category || category, currency: h.currency || p.currency || "INR",
           purchaseValue: h.purchaseValue, currentValue: hit ? h.quantity * hit.nav : h.currentValue,
-          purchaseDate: h.purchaseDate, valuationDate: hit?.date || entry.latest.asOfDate,
-          reportedXirr: hit ? null : h.irr, valuationBasis: hit ? "Persisted AMFI NAV" : "Last recorded statement value",
+          purchaseDate: h.purchaseDate, valuationDate: hit?.date || h.valuation?.asOfDate || entry.latest.asOfDate,
+          reportedXirr: hit || marketPriced ? null : h.irr,
+          valuationBasis: hit ? "Persisted AMFI NAV" : marketPriced ? "Cached dated market close" : "Last recorded statement value",
         });
       }
     }
@@ -152,6 +157,6 @@ export async function readInvestorPortfolio(tx: TenantDbTx, tenantId: string, en
   return {
     positions,
     categories: INVESTOR_CATEGORIES.filter(category => positions.some(p => p.category === category)),
-    notice: "Only records unambiguously assigned to this investment owner are shared. Values use the last recorded evidence (or cached AMFI NAV where matched), not a guaranteed live quote. Statement XIRRs are not verified cash-flow returns. Unassigned records and portfolios without entity ownership are not shared.",
+    notice: "Only records unambiguously assigned to this investment owner are shared. Values use cached dated market closes, cached AMFI NAV where matched, or the last recorded evidence when market pricing is unavailable or protected. These are not guaranteed live quotes. Statement XIRRs are not verified cash-flow returns. Unassigned records and portfolios without entity ownership are not shared.",
   };
 }

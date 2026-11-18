@@ -6,6 +6,7 @@ import { entities, investorAccessLinks, tenantMembers, users } from "@shared/sch
 import { checkTenantRole, hasRole, resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { canOpenInvestorLink } from "./investor-access-policy";
 import { readInvestorPortfolio } from "./investor-portfolio";
+import type { InvestorStockPricing } from "./investor-stock-valuation";
 
 const draftSchema = z.object({ entityId: z.string().uuid(), label: z.string().trim().min(1).max(100) }).strict();
 const updateSchema = z.discriminatedUnion("action", [
@@ -14,7 +15,7 @@ const updateSchema = z.discriminatedUnion("action", [
 ]);
 const idSchema = z.string().uuid();
 
-export function registerInvestorAccessRoutes(app: Express) {
+export function registerInvestorAccessRoutes(app: Express, stockPricing?: () => Promise<InvestorStockPricing>) {
   const safe = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Vary", "Cookie");
@@ -112,8 +113,9 @@ export function registerInvestorAccessRoutes(app: Express) {
     if (!await hasRole(link.createdBy, link.tenantId, "admin")) return res.status(403).json({ message: "This investor view is no longer authorised." });
     // Explicit delegated read: use the authorising manager's tenant context
     // only inside this allowlisted projection. No raw objects or documents leave it.
+    const pricing = await stockPricing?.();
     const portfolio = await withTenantDbContext(link.createdBy, link.tenantId,
-      tx => readInvestorPortfolio(tx, link.tenantId, link.entityId));
+      tx => readInvestorPortfolio(tx, link.tenantId, link.entityId, pricing));
     if (!portfolio) return res.status(404).json({ message: "Investor view unavailable." });
     res.json({ label: link.label, preview, status: link.status, ...portfolio });
   });
