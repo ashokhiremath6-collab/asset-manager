@@ -3,6 +3,12 @@ name: 360 ONE annual report evidence
 description: How to interpret historical IIFL / 360 ONE Portfolio Analysis Reports safely.
 ---
 
+The user stated on 2026-11-18 that the IIFL investments with identical displayed purchase dates were purchased more than four years earlier. Their exact acquisition dates remain unconfirmed.
+
+**Why:** A recent valuation date cannot represent these original purchases. Preventing future import mistakes does not recover the existing acquisition dates.
+
+**How to apply:** Investigate retained original acquisition evidence and prior saved dates before requesting re-entry. Do not infer a common purchase date or rewrite financial history from the approximate age.
+
 360 ONE Portfolio Analysis Reports can show an as-of date distinct from their later print date. A financial-year report may contain dated managed-account or AIF holdings, a transaction statement with opening balances and sales, a separate cash-flow statement, and tax-withholding corporate actions. Sparse annual marks do not establish monthly history.
 
 **Why:** The transaction and cash-flow sections can refer to the same economic event, while a year's opening balance represents earlier capital rather than a new contribution. Tax deductions can appear as separate lines. Automatically combining these numbers would double-count flows or invent a return; even an "Equity" report category can contain AIF funds rather than ordinary shares.
