@@ -36,6 +36,11 @@ export default function InvestorPortal({ userId }: { userId: string }) {
   const data = query.data;
   const category = selected && data.categories.includes(selected) ? selected : null;
   const rows = category ? data.positions.filter(p => p.category === category) : [];
+  const isDirectStocks = category === "Direct Stocks";
+  const unitPrice = (total: number | null, quantity: number | null | undefined, currency: string) =>
+    quantity != null && Number.isFinite(quantity) && quantity > 0 && total != null && Number.isFinite(total)
+      ? money(total / quantity, currency)
+      : "—";
   const sections = Array.from(new Set(rows.map(p => p.section)));
   const currencies = Array.from(new Set(rows.map(p => p.currency)));
   const dashboardCurrencies = Array.from(new Set(data.positions.map(p => p.currency)));
@@ -140,10 +145,13 @@ export default function InvestorPortal({ userId }: { userId: string }) {
         </div>
         {sections.map(section => <section key={section} className="rounded-xl border bg-white overflow-hidden">
           <h3 className="px-5 py-3 font-semibold border-b bg-slate-100/70">{section}</h3>
+          {isDirectStocks && <p className="px-5 py-3 text-xs text-slate-500 border-b">
+            Purchase price is average cost per unit. Current price is the recorded or cached dated value per unit, not a live-price guarantee.
+          </p>}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-xs text-slate-500 border-b">
-                {["Investment", "Units", "Purchase value", "Current value", "Gain / loss", "Valuation date"].map(title => <th key={title} className="p-4 text-left whitespace-nowrap">{title}</th>)}
+                {["Investment", isDirectStocks ? "No. of units" : "Units", ...(isDirectStocks ? ["Purchase price (avg.)", "Current price (per unit)"] : []), "Purchase value", "Current value", "Gain / loss", "Valuation date"].map(title => <th key={title} className="p-4 text-left whitespace-nowrap">{title}</th>)}
               </tr></thead>
               <tbody>{rows.filter(r => r.section === section).map(row => <tr key={row.id} className="border-b last:border-0 align-top">
                 <td className="p-4 min-w-64"><details><summary className="cursor-pointer font-medium">{row.name}</summary>
@@ -154,6 +162,10 @@ export default function InvestorPortal({ userId }: { userId: string }) {
                   </dl>
                 </details></td>
                 <td className="p-4 whitespace-nowrap">{row.quantity?.toLocaleString("en-IN", { maximumFractionDigits: 4 }) ?? "—"}</td>
+                {isDirectStocks && <>
+                  <td className="p-4 whitespace-nowrap">{unitPrice(row.purchaseValue, row.quantity, row.currency)}</td>
+                  <td className="p-4 whitespace-nowrap">{unitPrice(row.currentValue, row.quantity, row.currency)}</td>
+                </>}
                 <td className="p-4 whitespace-nowrap">{money(row.purchaseValue, row.currency)}</td>
                 <td className="p-4 whitespace-nowrap">{money(row.currentValue, row.currency)}</td>
                 <td className="p-4 whitespace-nowrap">{row.currentValue != null && row.purchaseValue != null ? money(row.currentValue - row.purchaseValue, row.currency) : "—"}</td>
