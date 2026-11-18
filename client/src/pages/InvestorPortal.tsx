@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { InvestorCategory, InvestorView } from "@shared/investor-view";
 import { Button } from "@/components/ui/button";
+import InvestorAccessChecks from "@/components/InvestorAccessChecks";
 
 const money = (value: number | null, currency: string) => {
   if (value == null) return "Unavailable";
@@ -39,7 +40,7 @@ export default function InvestorPortal({ userId }: { userId: string }) {
   const currencies = Array.from(new Set(rows.map(p => p.currency)));
   return <div className="min-h-screen bg-slate-50 text-slate-900" data-testid="investor-portal">
     {data.preview && <div className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm flex flex-wrap justify-between gap-2" data-testid="investor-preview-banner">
-      <span><strong>Owner preview:</strong> This is {data.label}'s read-only view. Your own access is unchanged. Link status: {data.status}.</span>
+      <span><strong>Owner preview:</strong> This is {data.label}'s read-only view. Your own access is unchanged. Link status: {data.status}. For access checks, use a separate signed-in restricted account.</span>
       <a href="/sharing" className="underline font-medium">Back to Sharing &amp; Access</a>
     </div>}
     <div className="flex flex-col md:flex-row min-h-screen">
@@ -58,6 +59,7 @@ export default function InvestorPortal({ userId }: { userId: string }) {
             <p className="text-sm text-slate-500 mt-1">Read-only access · Assigned investments only</p></div>
           {!data.preview && <Button variant="outline" onClick={logout}>Sign out</Button>}
         </header>
+        {!data.preview && <InvestorAccessChecks />}
         {!rows.length && <div className="rounded-xl border bg-white p-8">No investments are currently assigned to this view.</div>}
         <div className="flex flex-wrap gap-3">
           {currencies.map(currency => {

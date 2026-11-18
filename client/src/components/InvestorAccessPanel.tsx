@@ -65,6 +65,21 @@ export default function InvestorAccessPanel() {
     <CardContent className="space-y-4">
       <p className="text-sm text-muted-foreground">Share one investment owner's portfolio only. Draft links work for your preview but grant nobody access.
         Preview first, then enable the recipient's account. Existing workspace memberships and your permissions are never changed.</p>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium text-slate-800">How to test restricted access</summary>
+        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600">
+          <li>Create a separate test account that is not an administrator.</li>
+          <li>Create a draft link for the exact investment owner, then preview it and compare the holdings with what you expect that owner to see.</li>
+          <li>Bind the test account’s exact username with <strong>Enable recipient</strong>.</li>
+          <li>In a separate private browser, sign in as the test user and run <strong>Run access checks</strong> on the investor page.</li>
+          <li>There must be no <strong>Failed</strong> checks. Any <strong>Not tested</strong> items require manual owner comparison, another-account forwarding checks, and revocation checks.</li>
+          <li>Keep the test recipient signed in while an administrator revokes access from the link’s three-dot menu. Refresh the investor page; access must be denied.</li>
+          <li>Revoke the test link. To enable the real recipient, create a <strong>new link</strong>—links cannot be reassigned.</li>
+        </ol>
+        <p className="mt-3 border-t border-slate-200 pt-3 text-xs leading-relaxed text-slate-600">
+          Do not add general workspace membership for this test. These steps are not a full database-isolation certification.
+        </p>
+      </details>
       <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); create.mutate(); }}>
         <select aria-label="Investment owner" className="h-9 rounded-md border bg-background px-3 flex-1 min-w-48"
           value={entityId} onChange={e => {

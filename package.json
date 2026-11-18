@@ -11,6 +11,7 @@
     "start:security": "npm run db:rls && npm run db:bank-cash-security",
     "check": "tsc --incremental false",
     "verify:document-readiness": "tsx scripts/checkDocumentReadiness.ts",
+    "verify:investor-isolation": "NODE_ENV=test tsx --test server/investor-access-checks.test.ts server/investor-isolation.integration.test.ts",
     "test": "npm run check && npm run test:unit && npm run test:browser",
     "pretest:unit": "npm run db:rls",
     "test:unit": "tsx --test server/**/*.test.ts",
