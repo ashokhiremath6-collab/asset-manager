@@ -944,7 +944,7 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
   check("pms_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
   check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
-  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION','INTEREST','DIVIDEND','PRINCIPAL_REPAYMENT')`),
+  check("pms_flows_type_check_v2", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION','INTEREST','DIVIDEND','PRINCIPAL_REPAYMENT')`),
 ]);
 
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows, {

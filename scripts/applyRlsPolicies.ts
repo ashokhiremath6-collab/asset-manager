@@ -928,8 +928,9 @@ async function apply() {
     // Older databases only admitted contribution/distribution rows and rejected
     // valid income and principal-repayment history during cross-register moves.
     await client.query(`ALTER TABLE pms_cash_flows DROP CONSTRAINT IF EXISTS pms_flows_type_check`);
+    await client.query(`ALTER TABLE pms_cash_flows DROP CONSTRAINT IF EXISTS pms_flows_type_check_v2`);
     await client.query(`
-      ALTER TABLE pms_cash_flows ADD CONSTRAINT pms_flows_type_check CHECK (
+      ALTER TABLE pms_cash_flows ADD CONSTRAINT pms_flows_type_check_v2 CHECK (
         type IN (
           'CONTRIBUTION', 'WITHDRAWAL', 'CAPITAL_DISTRIBUTION', 'TAX_PAYMENT',
           'INVESTMENT', 'DISTRIBUTION', 'INTEREST', 'DIVIDEND', 'PRINCIPAL_REPAYMENT'
