@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, Eye, Layers, Upload, Briefcase, TrendingUp, RefreshCw, Landmark, CircleAlert } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, Eye, Layers, Upload, TrendingUp, RefreshCw, Landmark, CircleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -30,6 +30,7 @@ import { dashboardAssetClassLabel, DASHBOARD_ASSET_CLASS_LABELS } from "../../..
 import { AprilOpeningReview } from "@/components/AprilOpeningReview";
 import { PortfolioPeriodEstimate } from "@/components/PortfolioPeriodEstimate";
 import { DashboardMonthlyActivity } from "@/components/DashboardMonthlyActivity";
+import { InvestmentTotalCard } from "@/components/InvestmentTotalCard";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -513,18 +514,16 @@ function DashboardContent() {
       </Dialog>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-             <CardTitle className="text-sm font-medium">{valuationIncomplete ? "Known INR subtotal" : "Total Investments"}</CardTitle>
-            <Briefcase className="h-4 w-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <AmountWithTooltip value={data.totalValue} className="text-2xl font-bold font-mono tracking-tight" testId="text-total-value" />
-            <p className="text-[10px] text-muted-foreground mt-1" data-testid="text-valuation-basis">End-of-day prices · published NAVs · recorded values</p>
-            <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
-            <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
-          </CardContent>
-        </Card>
+        <InvestmentTotalCard
+          title={valuationIncomplete ? "Known INR subtotal" : "Total Investments"}
+          value={data.totalValue}
+          caption="End-of-day prices · published NAVs · recorded values"
+          holdingsLabel={`${data.holdingsCount} holdings + ${data.privateInvestmentsCount || 0} private investments`}
+          onClick={() => setShowBreakup(true)}
+          showBreakupHint
+          captionTestId="text-valuation-basis"
+          holdingsTestId="text-total-positions"
+        />
 
         <Dialog open={showBreakup} onOpenChange={setShowBreakup}>
           <DialogContent className="max-w-lg">

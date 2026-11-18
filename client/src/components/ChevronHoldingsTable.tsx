@@ -159,7 +159,7 @@ function fmtMoneyFull(val: number, cur?: string | null) {
 }
 
 /** Detail dialog: everything we know about one holding + its recorded trades. */
-function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date", onEdit, onEditOwner, onDelete }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string; onEdit?: (row: ChevronRow) => void; onEditOwner?: (row: ChevronRow) => void; onDelete?: (row: ChevronRow) => void }) {
+function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date", onEdit, onEditOwner, onDelete, readOnly = false }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string; onEdit?: (row: ChevronRow) => void; onEditOwner?: (row: ChevronRow) => void; onDelete?: (row: ChevronRow) => void; readOnly?: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editingFolio, setEditingFolio] = useState(false);
@@ -182,14 +182,14 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     queryFn: async () => (await apiRequest("GET", isFund
       ? `/api/trade-transactions?positionHoldingId=${encodeURIComponent(row!.statementHistoryHoldingId!)}`
       : "/api/trade-transactions")).json(),
-    enabled: !!row,
+    enabled: !!row && !readOnly,
   });
   const performanceEndpoint = row?.performanceEndpoint
     || (row?.manualCashFlowTarget ? manualCashFlowEndpoint(row.manualCashFlowTarget, "performance") : undefined);
   const { data: remotePerformance, isLoading: performanceLoading } = useQuery<AssetPerformanceComparison>({
     queryKey: ["asset-performance", performanceEndpoint],
     queryFn: async () => (await apiRequest("GET", performanceEndpoint!)).json(),
-    enabled: !!performanceEndpoint,
+    enabled: !!performanceEndpoint && !readOnly,
   });
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   // Exact normalized-name match only (no substring matching — holdings often
@@ -226,7 +226,17 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     calculationStatus: "unavailable",
     unavailableReason: "This asset does not yet have complete authoritative dated cash-flow history. The stored return is kept separate and no XIRR is inferred from purchase value.",
   };
-  const fields: Array<[string, React.ReactNode]> = [
+  const fields: Array<[string, React.ReactNode]> = readOnly ? [
+    ...(row.purchaseDate ? [[purchaseDateLabel, formatAssetDate(row.purchaseDate)] as [string, React.ReactNode]] : []),
+    ...(row.statementDate ? [["Statement / valuation date", formatAssetDate(row.statementDate)] as [string, React.ReactNode]] : []),
+    ...(row.quantity != null ? [["Quantity / Units", row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })] as [string, React.ReactNode]] : []),
+    ...(row.avgCost != null ? [["Average Cost", fmtMoneyFull(row.avgCost, cur)] as [string, React.ReactNode]] : []),
+    ...(row.marketPrice != null ? [["Current Market Price", fmtMoneyFull(row.marketPrice, cur)] as [string, React.ReactNode]] : []),
+    ...(row.purchaseValue != null ? [["Purchase Value", fmtMoneyFull(row.purchaseValue, cur)] as [string, React.ReactNode]] : []),
+    ...(row.currentValue != null ? [["Current Value", <span>{fmtMoneyFull(row.currentValue, cur)}{row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}</span>] as [string, React.ReactNode]] : []),
+    ...(row.gainValue != null ? [["Un-realized Gain/Loss", <span className={posNeg(row.gainValue)}>{fmtMoneyFull(row.gainValue, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span>] as [string, React.ReactNode]] : []),
+    ...Object.entries(row.extraFields || {}).filter(([, value]) => value != null).map(([label, value]) => [label, String(value)] as [string, React.ReactNode]),
+  ] : [
     [row.demergerAllotmentDate ? "Original investment date" : isFund ? "Earliest purchase date (import)" : purchaseDateLabel,
       formatAssetDate(row.purchaseDate)],
     ...(row.demergerAllotmentDate
@@ -263,7 +273,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
-        {row.ownerEditable && (
+        {!readOnly && row.ownerEditable && (
           <div className="flex items-center justify-between gap-3 rounded-md border p-3" data-testid="holding-detail-owner">
             <div className="min-w-0">
               <p className="text-xs text-muted-foreground">Owner</p>
@@ -274,7 +284,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </Button>}
           </div>
         )}
-        {!isFund && (
+        {!readOnly && !isFund && (
           <div className="rounded-md border bg-muted/30 p-3">
             <InvestmentHistoryAccess name={row.name} onOpen={historyAction ? () => { onClose(); historyAction.onClick(); } : undefined}>
               {row.manualCashFlowTarget ? (
@@ -305,7 +315,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
               <div className="font-mono text-xs text-right" data-private>{value}</div>
             </div>
           ))}
-          {(row.folio != null || row.folioEditable) && (
+          {!readOnly && (row.folio != null || row.folioEditable) && (
             <div className="flex items-center justify-between gap-4 py-2">
               <div className="text-[11px] uppercase tracking-wide text-muted-foreground shrink-0">Folio Number</div>
               {editingFolio ? (
@@ -343,13 +353,13 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </div>
-        <div className="border-t pt-4">
+        {!readOnly && <div className="border-t pt-4">
           <AssetPerformanceComparisonCard
             performance={performance}
             isLoading={performanceLoading}
           />
-        </div>
-        {row.manualCashFlowTarget && (
+        </div>}
+        {!readOnly && row.manualCashFlowTarget && (
           <div className="flex justify-end">
             <ManualCashFlowDialog
               target={row.manualCashFlowTarget}
@@ -357,7 +367,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             />
           </div>
         )}
-        {isFund ? <section className="mt-4 space-y-3 rounded-md border p-3" data-testid="fund-transactions">
+        {!readOnly && (isFund ? <section className="mt-4 space-y-3 rounded-md border p-3" data-testid="fund-transactions">
           <div>
             <h3 className="text-base font-semibold">Transactions</h3>
             <p className="text-xs text-muted-foreground">
@@ -375,8 +385,8 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId!} onReconciled={onClose} />
           </div>
           <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} terminalUnitValue={terminalUnitValue} currency={row.currency} roundoff={row.roundoff} />
-        </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />}
-        {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
+        </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />)}
+        {!readOnly && ((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
             {onDelete && (
               <DeleteActionMenu
@@ -673,8 +683,10 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false, showStatementDate = false, statementDateLabel = "Last Statement Date", renderStatementDate }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false, showStatementDate = false, statementDateLabel = "Last Statement Date", renderStatementDate, readOnly = false }: {
   rows: ChevronRow[];
+  /** Scoped presentation mode: no edit/delete/history endpoints or row callbacks. */
+  readOnly?: boolean;
   testIdPrefix?: string;
   xirrLabel?: string;
   showCurrentHoldingsXirr?: boolean;
@@ -733,13 +745,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const inrMidColsVisible = showInrColumns
     ? (["avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length
     : 0;
-  const editablePurchaseDate = !!purchaseDateEndpoint || (
+  const editablePurchaseDate = !readOnly && (!!purchaseDateEndpoint || (
     !!correctionFamily && ["debt_fund", "fixed_income", "private_investment"].includes(correctionFamily)
-  );
-  const deletable = !!deleteEndpoint;
-  const editable = !!editEndpoint && (editFields?.length || 0) > 0;
-  const hasRowMenu = deletable || editable || rows.some((row) =>
-    (row.rowActions?.length || 0) > 0 || (row.menuActions?.length || 0) > 0);
+  ));
+  const deletable = !readOnly && !!deleteEndpoint;
+  const editable = !readOnly && !!editEndpoint && (editFields?.length || 0) > 0;
+  const hasRowMenu = !readOnly && (deletable || editable || rows.some((row) =>
+    (row.rowActions?.length || 0) > 0 || (row.menuActions?.length || 0) > 0));
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
@@ -964,7 +976,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                 key={h.id}
                 className="border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
                 data-testid={`row-${testIdPrefix}-holding-${h.id}`}
-                onClick={h.onClick || (() => setDetailRow(h))}
+                onClick={readOnly ? () => setDetailRow(h) : h.onClick || (() => setDetailRow(h))}
               >
                 <td className="px-4 py-3 font-medium">{showSerialNumbers && <span className="mr-2 font-mono text-xs text-muted-foreground" data-testid="asset-serial-number" aria-label={`Serial number ${serialIndex + 1}`}>{serialIndex + 1}.</span>}{h.name}</td>
                 <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
@@ -992,6 +1004,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           row={detailRow ? rows.find(row => row.id === detailRow.id) || detailRow : null}
           onClose={() => setDetailRow(null)}
           purchaseDateLabel={purchaseDateLabel}
+          readOnly={readOnly}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
           onEditOwner={editable && detailRow?.ownerEditable && editFields?.some(field => field.key === "entityId") && !detailRow.editDisabledReason ? (r) => setOwnerEditRow(r) : undefined}
           onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}
@@ -1114,7 +1127,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   </td>
                   {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>{fmtMoney(g.investedInr, "INR")}</td>}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
-                    {renderTotals(g.current)}
+                    {readOnly && g.rows.every((r: ChevronRow) => r.currentValue == null) ? "Unavailable" : <>{renderTotals(g.current)}{readOnly && g.rows.some((r: ChevronRow) => r.currentValue == null) && <span className="block text-[10px] font-normal">Known subtotal</span>}</>}
                   </td>
                   {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>{fmtMoney(g.currentInr, "INR")}</td>}
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${posNeg(sumAllOf(g.gain))}`} data-private>
@@ -1125,7 +1138,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
                   </td>
                   <td className="px-1.5 py-2 text-right font-mono text-xs tabular-nums text-foreground">
-                    {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
+                    {readOnly && rows.some(r => r.currentValue == null) ? "—" : g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
                   </td>
                   {hasRowMenu && <td />}
                 </tr>
@@ -1134,7 +1147,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     key={h.id}
                     className="border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
                     data-testid={`row-${testIdPrefix}-holding-${h.id}`}
-                    onClick={h.onClick || (() => setDetailRow(h))}
+                    onClick={readOnly ? () => setDetailRow(h) : h.onClick || (() => setDetailRow(h))}
                   >
                     <td className="px-1.5 py-1.5 pl-9">
                       <div className="flex items-start gap-2">
@@ -1312,7 +1325,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
-                      {showInrColumns && grand.currentInr > 0 && h.currentValueInr != null
+                      {readOnly && rows.some(r => r.currentValue == null) ? "—" : showInrColumns && grand.currentInr > 0 && h.currentValueInr != null
                         ? `${((h.currentValueInr / grand.currentInr) * 100).toFixed(2)}%`
                         : singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
@@ -1405,7 +1418,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             </td>
             {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>{fmtMoney(grand.investedInr, "INR")}</td>}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
-              {renderTotals(grand.current)}
+              {readOnly && rows.every(r => r.currentValue == null) ? "Unavailable" : <>{renderTotals(grand.current)}{readOnly && rows.some(r => r.currentValue == null) && <span className="block text-[10px] font-normal">Known subtotal</span>}</>}
             </td>
             {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total-inr`}>{fmtMoney(grand.currentInr, "INR")}</td>}
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(sumAllOf(grand.gain))}`} data-private>
@@ -1428,6 +1441,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         row={detailRow ? rows.find(row => row.id === detailRow.id) || detailRow : null}
         onClose={() => setDetailRow(null)}
         purchaseDateLabel={purchaseDateLabel}
+        readOnly={readOnly}
         onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
         onEditOwner={editable && detailRow?.ownerEditable && editFields?.some(field => field.key === "entityId") && !detailRow.editDisabledReason ? (r) => setOwnerEditRow(r) : undefined}
         onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}

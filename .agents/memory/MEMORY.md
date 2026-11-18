@@ -144,3 +144,4 @@
 - [Portfolio working assumptions](portfolio-working-assumptions.md) — estimated consolidated return assumes no additions and ₹30 lakh monthly expenses until actual withdrawals are reconciled.
 - [Triveni pre-listing estimate](triveni-prelisting-estimate.md) — approved current-price estimate only for Triveni Power missing historical quotes; preserve shares and actual observation date.
 - [Dashboard allocation policy](dashboard-allocation-policy.md) — IIFL/private investments are equity; LRS excluding bonds and ELNs is equity; bonds are debt and ELNs are Others.
+- [Restricted investor presentation](restricted-investor-presentation.md) — use the main app's shared views for owner-restricted access, not a separately simplified investment interface.
