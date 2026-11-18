@@ -816,7 +816,10 @@ async function parseEquityBucketFile(
         purchaseValue: h.purchaseValue,
         currentValue: h.currentValue,
         irrPct: h.irrPct,
-        purchaseDate: h.valuationDate,
+        // IIFL's Wealth Register date describes the valuation, not acquisition.
+        // Preserve it as dated evidence; never manufacture a purchase date.
+        purchaseDate: bucket === "IIFL" ? null : h.valuationDate,
+        ...(bucket === "IIFL" ? { rawRowJson: { asOfDate: h.valuationDate } } : {}),
         notes: h.isSummary ? "Group total (report was exported collapsed — individual holdings not listed)" : null,
         source: "Wealth Register Report",
       }));
@@ -846,7 +849,9 @@ async function parseEquityBucketFile(
     purchaseValue: toNum(pick(row, ["purchasevalue", "invested", "investment", "purchase", "costvalue"])),
     currentValue: toNum(pick(row, ["currentvalue", "current", "marketvalue", "value", "presentvalue"])),
     irrPct: toNum(pick(row, ["irr", "irrpct", "return", "xirr"])),
-    purchaseDate: String(pick(row, ["purchasedate", "date", "valuationdate", "buydate"]) || "").trim() || null,
+    purchaseDate: String(pick(row, bucket === "IIFL"
+      ? ["purchasedate", "buydate", "acquisitiondate", "dateofpurchase"]
+      : ["purchasedate", "date", "valuationdate", "buydate"]) || "").trim() || null,
     source: `Import (${isCsv ? "CSV" : "Excel"})`,
   })).filter((r) => r.name);
 }
