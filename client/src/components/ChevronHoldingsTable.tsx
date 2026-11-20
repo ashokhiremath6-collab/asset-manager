@@ -66,6 +66,8 @@ export interface ChevronRow {
   currentHoldingsXirrReason?: string | null;
   /** Purchase date shown right after IRR. */
   purchaseDate?: string | null;
+  /** Opens an explicit date-only correction instead of inline editing. */
+  onEditPurchaseDate?: () => void;
   /** Saved non-cash allotment date, display-only; never replaces purchaseDate. */
   demergerAllotmentDate?: string | null;
   statementDate?: string | null;
@@ -461,6 +463,8 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
   }, [row, configuredFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [reason, setReason] = useState("");
+  const purchaseDateOnly = !!correctionFamily && configuredFields.length === 1 && configuredFields[0].key === "purchaseDate";
+  const [dateReview, setDateReview] = useState<{ version: number; display: string; draft: string }>();
   const hasEntityField = configuredFields.some((field) => field.key === "entityId");
   const { data: entityChoices = [], isLoading: entitiesLoading, error: entitiesError, refetch: retryEntities } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["holding-correction-entities"],
@@ -473,11 +477,13 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
     canDirectEdit?: boolean;
     correctionEndpoint?: string;
     editableIdentityFields?: string[];
+    effectiveValues?: { purchaseDate?: string | null };
   }>({
     queryKey: ["holding-correction", correctionFamily, row.id],
     queryFn: async ({ signal }) => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`, undefined, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))).json(),
     enabled: !!correctionFamily,
   });
+  const currentDateDisplay = assetDateInputValue(correctionState?.effectiveValues?.purchaseDate);
   const transactionDerived = correctionState?.sourceKind === "TRANSACTION_DERIVED";
   const fields = transactionDerived
     ? configuredFields.filter(field => correctionState.editableIdentityFields?.includes(field.apiKey))
@@ -486,12 +492,16 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
     mutationFn: async (body: Record<string, any>) => {
       const url = correctionFamily ? `/api/holding-corrections/${correctionFamily}/${row.id}` : endpoint(row.id);
       const payload = correctionFamily
-        ? { expectedVersion: correctionState?.version ?? 0, reason: reason.trim(), changes: body }
+        ? { expectedVersion: dateReview?.version ?? correctionState?.version ?? 0, reason: reason.trim(), changes: body }
         : body;
-      return (await apiRequest(correctionFamily ? "POST" : method, url, payload, AbortSignal.timeout(45_000))).json();
+      const result = await (await apiRequest(correctionFamily ? "POST" : method, url, payload, AbortSignal.timeout(45_000))).json();
+      if (purchaseDateOnly && result.effectiveValues?.purchaseDate !== body.purchaseDate) {
+        throw new Error("The saved date could not be confirmed. Check the holding before saving again.");
+      }
+      return result;
     },
     onSuccess: () => {
-      toast({ title: "Changes saved" });
+      toast({ title: purchaseDateOnly ? "Purchase date saved" : "Changes saved" });
       queryClient.invalidateQueries();
       onClose();
     },
@@ -499,15 +509,18 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
       title: e?.name === "TimeoutError" ? "Could not confirm changes" : "Could not save changes",
       description: e?.name === "TimeoutError"
         ? "Save confirmation timed out. Your draft is still here. Check the holding history before retrying: the request may already have saved."
-        : String(e?.message || e),
+        : purchaseDateOnly && String(e?.message).startsWith("409:")
+          ? "This holding changed while you were editing. Close and reopen it to review the latest date before saving."
+          : String(e?.message || e),
       variant: "destructive",
     }),
   });
   const save = () => {
     const body: Record<string, any> = {};
     for (const f of fields) {
-      const raw = (draft[f.key] ?? "").trim();
-      if (raw === (initial[f.key] ?? "").trim()) continue; // only send changes
+      const raw = (purchaseDateOnly ? dateReview?.draft ?? currentDateDisplay : draft[f.key] ?? "").trim();
+      const original = purchaseDateOnly ? dateReview?.display ?? currentDateDisplay : initial[f.key] ?? "";
+      if (raw === original.trim()) continue; // only send changes
       const def = EDIT_FIELD_DEFAULTS[f.key];
       if (def.numeric) {
         if (raw === "") { body[f.apiKey] = null; continue; }
@@ -525,6 +538,10 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
         if (!raw) { toast({ title: "Name cannot be empty", variant: "destructive" }); return; }
         body[f.apiKey] = raw;
       } else if (f.key === "purchaseDate") {
+        if (purchaseDateOnly && !raw) {
+          toast({ title: "Enter a purchase date", description: "A blank field will not remove the saved date.", variant: "destructive" });
+          return;
+        }
         if (!raw) { body[f.apiKey] = null; continue; }
         const iso = purchaseDateToIso(raw);
         if (!iso) {
@@ -535,6 +552,7 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
           toast({ title: "Future purchase date", description: "Purchase date cannot be in the future.", variant: "destructive" });
           return;
         }
+        if (purchaseDateOnly && iso === purchaseDateToIso(original)) continue;
         body[f.apiKey] = iso;
       } else if (f.key === "isin") {
         if (!raw && (initial[f.key] ?? "").trim()) {
@@ -585,7 +603,8 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className={`w-[calc(100vw-2rem)] ${configuredFields.length > 4 ? "max-w-2xl" : "max-w-md"} max-h-[90dvh] overflow-y-auto`} data-testid="dialog-edit-holding">
         <DialogHeader>
-          <DialogTitle className="pr-6 leading-snug">{configuredFields.length === 1 && configuredFields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
+          <DialogTitle className="pr-6 leading-snug">{purchaseDateOnly ? "Edit purchase date for" : configuredFields.length === 1 && configuredFields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
+          {purchaseDateOnly && <p className="text-sm text-muted-foreground">Owner: {row.entityName || "Unassigned"}</p>}
         </DialogHeader>
         {correctionStateError && <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">
           Could not load the edit history. Your draft is kept; reload the history before saving.
@@ -646,10 +665,17 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
                 ) : (
                   <Input
                     id={`holding-edit-${f.key}`}
-                    value={readOnly ? initial[f.key] ?? "" : draft[f.key] ?? ""}
+                    value={purchaseDateOnly ? dateReview?.draft ?? currentDateDisplay : readOnly ? initial[f.key] ?? "" : draft[f.key] ?? ""}
                     readOnly={readOnly}
-                    disabled={!!correctionFamily && correctionStateLoading}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: f.key === "isin" ? e.target.value.toUpperCase() : e.target.value }))}
+                    disabled={purchaseDateOnly ? !correctionState || correctionStateFetching || !!correctionStateError || saveMut.isPending : !!correctionFamily && correctionStateLoading}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (purchaseDateOnly && correctionState) {
+                        setDateReview(review => ({ ...(review ?? { version: correctionState.version, display: currentDateDisplay }), draft: value }));
+                      } else {
+                        setDraft(d => ({ ...d, [f.key]: f.key === "isin" ? value.toUpperCase() : value }));
+                      }
+                    }}
                     inputMode={def.numeric ? "decimal" : "text"}
                     className={`h-8 text-sm font-mono ${readOnly ? "bg-muted text-muted-foreground" : ""}`}
                     data-testid={`input-edit-${f.key}`}
@@ -1208,6 +1234,17 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                             Original investment: <span className="font-mono">{formatAssetDate(h.purchaseDate)}</span>
                           </div>
                         </div>
+                      ) : !readOnly && h.onEditPurchaseDate ? (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded px-1 text-primary underline underline-offset-2 hover:bg-muted"
+                          onClick={(e) => { e.stopPropagation(); h.onEditPurchaseDate?.(); }}
+                          aria-label={`${h.purchaseDate ? "Edit" : "Add"} purchase date for ${h.name}`}
+                          data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
+                        >
+                          {h.purchaseDate ? formatAssetDate(h.purchaseDate) : "Add date"}
+                          <Pencil className="size-3" aria-hidden="true" />
+                        </button>
                       ) : editablePurchaseDate && editingId === h.id ? (
                         <div>
                           <input

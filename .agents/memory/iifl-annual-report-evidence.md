@@ -7,6 +7,12 @@ The user stated on 2026-11-18 that the IIFL investments with identical displayed
 
 The user also reported that these purchase dates were correct previously. Treat the changed display as a reported regression, not simply missing original data; the specific event that displaced the correct dates has not been established.
 
+For recovering IIFL dates, the user asked to enter the known dates manually on the affected holdings.
+
+**Why:** The retained reports establish that investments existed but don't establish their original purchase dates; restoring the entire live database would affect unrelated work.
+
+**How to apply:** Treat the entered date as an audited holding correction, not a new trade. Preserve the date through valuation refreshes and leave unknown dates unresolved rather than guessing.
+
 The user explicitly confirmed that no fresh upload preceded the incorrect dates. Do not attribute this incident to a new import. Treat it as a reported data-integrity regression and distinguish changed stored data from incorrect read-time date selection before naming the cause.
 
 On 2026-11-18, the user placed the last correct display only “a few days ago” (approximately mid-November 2026, not an exact date). Do not assume the reported regression happened in October merely because an October audit snapshot already contains the currently incorrect source date.

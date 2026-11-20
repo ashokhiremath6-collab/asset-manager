@@ -24,10 +24,10 @@ import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
 import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid, Copy, Trash2 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
-import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ChevronHoldingsTable, EditRowDialog, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import type { EquityLineHolding } from "@shared/schema";
-import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
 import { calculateXIRR } from "@shared/xirr";
 
@@ -128,6 +128,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [showStatement, setShowStatement] = useState(false);
   const [showHistoricalReports, setShowHistoricalReports] = useState(false);
   const [showOwnershipCorrection, setShowOwnershipCorrection] = useState(false);
+  const [purchaseDateHolding, setPurchaseDateHolding] = useState<EquityLineHolding | null>(null);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const Icon = config.icon;
 
@@ -162,6 +163,14 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
     : payloadValuationCoverage;
   const isBankCash = config.bucket === "CASH";
   const isIifl = config.bucket === "IIFL";
+  const { data: workspace } = useQuery<{ myRole?: string }>({
+    queryKey: ["/api/workspace/members"],
+    enabled: isIifl,
+  });
+  const canEditPurchaseDate = (holding: EquityLineHolding) => isIifl
+    && ["owner", "admin", "analyst"].includes(workspace?.myRole?.toLowerCase() ?? "")
+    && !isIiflBrokerCash(holding.name)
+    && !/^(bank|bank balance|bank account)(?:$|\s*\[)/i.test(holding.name.trim());
   const stfGroupXirr = config.bucket === "STF" ? Object.fromEntries(
     [...new Set(holdings.map(h => config.sectionLabel || h.entityName || "Unassigned"))].map(groupId => {
       const members = holdings.filter(h => (config.sectionLabel || h.entityName || "Unassigned") === groupId);
@@ -516,6 +525,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 priceNote: (h as any).priceMessage || null,
                  priceStatus: (h as any).valuation?.status || (h as any).priceStatus,
                 purchaseDate: h.purchaseDate ?? null,
+                onEditPurchaseDate: canEditPurchaseDate(h) ? () => setPurchaseDateHolding(h) : undefined,
                 purchaseValue: h.purchaseValue ?? null,
                 currentValue: h.currentValue ?? null,
                 gainValue: (h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null,
@@ -546,6 +556,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                         {h.quantity != null && <span>Qty: {fmtQty(h.quantity)}</span>}
                         {h.avgCost != null && <span>Avg Cost: {fmtUnit(h.avgCost)}</span>}
                         {h.marketPrice != null && <span>Market Price: {fmtUnit(h.marketPrice)}</span>}
+                        {isIifl && (canEditPurchaseDate(h) || h.purchaseDate) && <span>Purchase date: {formatAssetDate(h.purchaseDate)}</span>}
                         {(h as any).priceMessage && <span className="text-amber-700">{(h as any).priceMessage}</span>}
                         {h.source && <span className="italic">Source: {h.source}</span>}
                       </div>
@@ -585,7 +596,11 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                         </div>
                       </div>
                       <div className="flex gap-1 justify-end">
-                        <span className="text-[11px] text-muted-foreground">Use source correction</span>
+                        {canEditPurchaseDate(h) ? (
+                          <Button type="button" variant="outline" size="sm" onClick={() => setPurchaseDateHolding(h)} data-testid={`button-iifl-card-date-${h.id}`}>
+                            {h.purchaseDate ? "Edit purchase date" : "Add purchase date"}
+                          </Button>
+                        ) : !isIifl && <span className="text-[11px] text-muted-foreground">Use source correction</span>}
                       </div>
                     </div>
                   </div>
@@ -594,6 +609,19 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             );
           })}
         </div>
+      )}
+      {purchaseDateHolding && canEditPurchaseDate(purchaseDateHolding) && (
+        <EditRowDialog
+          key={purchaseDateHolding.id}
+          row={{ id: purchaseDateHolding.id, name: purchaseDateHolding.name, entityName: purchaseDateHolding.entityName, groupId: "", groupLabel: "" }}
+          fields={[{ key: "purchaseDate", apiKey: "purchaseDate" }]}
+          endpoint={(id) => `${config.apiBase}/${id}`}
+          method="POST"
+          correctionFamily="equity_line"
+          notice="Enter the original purchase date (DD-MM-YY). This saves an audited correction to the date only; units, values and recorded transactions stay unchanged."
+          saveLabel="Save purchase date"
+          onClose={() => setPurchaseDateHolding(null)}
+        />
       )}
     </div>
   );
