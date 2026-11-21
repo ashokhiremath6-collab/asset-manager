@@ -18,6 +18,7 @@ test("bank account matching uses exact account number or CRN only", () => {
   assert.equal(findExactBankAccountCandidate(accounts, null, "CRN-B")?.id, "account-b");
   assert.equal(findExactBankAccountCandidate(accounts, "001122", null), null);
   assert.equal(findExactBankAccountCandidate(accounts, "Alpha Bank", null), null);
+  assert.equal(findExactBankAccountCandidate([{ id: "masked", accountNumber: "XXXX2233", crn: null }], "XXXX2233", null), null);
 });
 
 test("bank account matching refuses ambiguous or conflicting identifiers", () => {

@@ -1,3 +1,5 @@
+import { maskedBankIdentifierSuffix } from "@shared/bank-statement-review";
+
 export type BankAccountIdentity = {
   id: string;
   accountNumber: string | null;
@@ -49,7 +51,7 @@ export function convertBankCashRowsToInr<T extends BankCashValueRow>(
 
 function normalizedIdentifier(value: string | null | undefined): string | null {
   const normalized = value?.trim();
-  return normalized ? normalized : null;
+  return normalized && !maskedBankIdentifierSuffix(normalized) ? normalized : null;
 }
 
 /**

@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
+import { maskedBankIdentifierSuffix } from "@shared/bank-statement-review";
 
 export type BankStatementExtracted = {
   bankName: string | null;
@@ -82,7 +83,10 @@ export function normalizeBankStatementExtraction(raw: any): BankStatementParseRe
   if (raw?.latestBalance != null && extracted.latestBalance == null) warnings.push("Closing balance could not be validated.");
   if (raw?.currency != null && extracted.currency == null) warnings.push("Currency could not be validated; enter its three-letter code.");
   if (!extracted.balanceDate) warnings.push("Balance date was not found; review before confirming.");
-  if (!extracted.accountNumber && !extracted.crn) warnings.push("No exact account identifier was found; a new account may be required.");
+  if ((!extracted.accountNumber || maskedBankIdentifierSuffix(extracted.accountNumber)) &&
+      (!extracted.crn || maskedBankIdentifierSuffix(extracted.crn))) {
+    warnings.push("No full account number or CRN was read. Verify the existing account before saving.");
+  }
   return { extracted, warnings };
 }
 

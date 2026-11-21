@@ -12,6 +12,7 @@ import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { BankHistoryImport, BankHistoryDetail } from "@/components/BankStatementHistory";
 import { BankCashBridge } from "@/components/BankCashBridge";
 import { LegacyCashFixedDepositTransfer } from "@/components/LegacyCashFixedDepositTransfer";
+import { maskedBankIdentifierSuffix, reviewedBankIdentifierMatches, reviewedBankLabelMatches } from "@shared/bank-statement-review";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -351,7 +352,10 @@ function EntityPicker({ entities, value, onChange }: { entities: Array<{ id: str
   };
   return <div><Label>Entity *</Label><div className="mt-1 flex gap-2"><select required value={value} onChange={event => onChange(event.target.value)} className="flex h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"><option value="">Select verified entity</option>{entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select><Button type="button" variant="outline" onClick={() => setCreating(current => !current)}><Plus className="mr-2 size-4" />New entity</Button></div>{creating && <div className="mt-2 flex gap-2"><Input autoFocus value={name} onChange={event => setName(event.target.value)} placeholder="Exact entity name" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void create(); } }} /><Button type="button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}<span className="ml-2">Create</span></Button></div>}</div>;
 }
-function Field({ label, value, onChange, type = "text", placeholder, required, step }: { label: string; value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; type?: string; placeholder?: string; required?: boolean; step?: string }) { return <div><Label>{label}</Label><Input className="mt-1" value={value} onChange={onChange} type={type} step={step ?? (type === "number" ? "any" : undefined)} placeholder={placeholder} required={required} /></div>; }
+function Field({ label, value, onChange, type = "text", placeholder, required, step }: { label: string; value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; type?: string; placeholder?: string; required?: boolean; step?: string }) {
+  const id = React.useId();
+  return <div><Label htmlFor={id}>{label}</Label><Input id={id} className="mt-1" value={value} onChange={onChange} type={type} step={step ?? (type === "number" ? "any" : undefined)} placeholder={placeholder} required={required} /></div>;
+}
 
 function StatementDialog({
   open,
@@ -385,6 +389,24 @@ function StatementDialog({
   const [candidateAccountId, setCandidateAccountId] = useState<string | null>(null);
   const [targetAccountId, setTargetAccountId] = useState<string | null>(null);
   const [destinationReviewed, setDestinationReviewed] = useState(false);
+  const [statementVerified, setStatementVerified] = useState(false);
+  const targetAccount = targetAccountId ? accounts.find(item => item.id === targetAccountId && !item.legacy) : undefined;
+  const bankConflict = targetAccount && !reviewedBankLabelMatches(extract.bankName, targetAccount.bankName);
+  const accountConflict = targetAccount && !reviewedBankIdentifierMatches(extract.accountNumber, targetAccount.accountNumber);
+  const crnConflict = targetAccount && !reviewedBankIdentifierMatches(extract.crn, targetAccount.crn);
+  const currencyConflict = targetAccount && extract.currency?.trim() &&
+    targetAccount.currency.toUpperCase() !== extract.currency.trim().toUpperCase();
+  const dateConflict = extract.statementStartDate && extract.statementEndDate &&
+    extract.statementStartDate > extract.statementEndDate;
+  const reviewError = dateConflict ? "Statement start cannot be after statement end."
+    : targetAccountId && !targetAccount ? "This account is no longer available. Reopen the review from Bank Cash."
+    : bankConflict ? "The reviewed bank name differs from the saved bank. Check the statement before changing it."
+    : accountConflict ? "The reviewed account number does not match. Check the original statement or choose the right account."
+    : crnConflict ? "The reviewed CRN does not match the saved account. Check it against the original statement."
+    : currencyConflict ? "The reviewed currency does not match the saved account."
+    : targetAccount && entityId !== targetAccount.entityId ? "The owner does not match the saved account."
+    : !targetAccount && maskedBankIdentifierSuffix(extract.accountNumber) ? "A masked number cannot identify a new account. Open the existing account or verify the full number first."
+    : null;
 
   const reset = () => {
     setFile(null);
@@ -399,6 +421,7 @@ function StatementDialog({
     setCandidateAccountId(null);
     setTargetAccountId(account && !account.legacy ? account.id : null);
     setDestinationReviewed(Boolean(account && !account.legacy));
+    setStatementVerified(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -418,8 +441,6 @@ function StatementDialog({
       const result = await api.parseBankStatement(file, password || undefined);
       const candidate = accounts.find(item => item.id === result.candidateAccountId && !item.legacy) || null;
       const selectedAccount = account && !account.legacy ? account : null;
-      const hasConflict = Boolean(selectedAccount && candidate && selectedAccount.id !== candidate.id);
-
       setSessionId(result.sessionId);
       setExtract({
         ...emptyExtract,
@@ -431,6 +452,7 @@ function StatementDialog({
       setCandidateAccountId(candidate?.id || null);
       setTargetAccountId(selectedAccount?.id || candidate?.id || null);
       setDestinationReviewed(!selectedAccount && !candidate);
+      setStatementVerified(false);
       setEntityId(selectedAccount?.entityId || candidate?.entityId || account?.entityId || "");
       setNeedsPassword(false);
     } catch (e: any) {
@@ -450,7 +472,8 @@ function StatementDialog({
       });
       return;
     }
-    if (!sessionId || !entityId || !extract.bankName || !extract.balanceDate || extract.latestBalance == null) {
+    if (reviewError || (targetAccount && !statementVerified)) return;
+    if (!sessionId || !entityId || !(targetAccount?.bankName || extract.bankName?.trim()) || !extract.balanceDate || extract.latestBalance == null) {
       toast({
         title: "Complete the review",
         description: "Entity, bank, balance date, and latest balance are required.",
@@ -465,11 +488,11 @@ function StatementDialog({
         accountId: targetAccountId || undefined,
         legacyHoldingId: account?.legacy ? account.id.replace("legacy:", "") : undefined,
         entityId,
-        bankName: extract.bankName,
-        accountType: extract.accountType,
-        accountNumber: extract.accountNumber,
-        crn: extract.crn,
-        currency: extract.currency || "INR",
+        bankName: targetAccount?.bankName || extract.bankName!.trim(),
+        accountType: targetAccount?.accountType || extract.accountType?.trim() || null,
+        accountNumber: targetAccount?.accountNumber || (maskedBankIdentifierSuffix(extract.accountNumber) ? null : extract.accountNumber?.trim() || null),
+        crn: targetAccount?.crn || (maskedBankIdentifierSuffix(extract.crn) ? null : extract.crn?.trim() || null),
+        currency: targetAccount?.currency || extract.currency?.trim() || "INR",
         balanceDate: extract.balanceDate,
         latestBalance: extract.latestBalance,
       });
@@ -483,6 +506,7 @@ function StatementDialog({
   };
 
   const update = (key: keyof ReviewExtracted, value: string) => {
+    setStatementVerified(false);
     setExtract(current => ({
       ...current,
       [key]: key === "latestBalance" ? (value === "" ? null : value) : value,
@@ -500,7 +524,16 @@ function StatementDialog({
   const chooseDestination = (destination: BankCashAccount | null) => {
     setTargetAccountId(destination?.id || null);
     setDestinationReviewed(true);
-    if (destination?.entityId) setEntityId(destination.entityId);
+    setStatementVerified(false);
+    if (destination?.entityId) {
+      setEntityId(destination.entityId);
+      setExtract(current => ({
+        ...current,
+        bankName: reviewedBankLabelMatches(current.bankName, destination.bankName) ? destination.bankName : current.bankName,
+        currency: current.currency?.trim() || destination.currency,
+        accountType: destination.accountType || current.accountType,
+      }));
+    }
     else if (!account?.entityId) setEntityId("");
   };
 
@@ -560,7 +593,7 @@ function StatementDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3 text-sm">
               <span>
                 <span className="font-medium">{file?.name}</span>
-                <span className="ml-2 text-muted-foreground">· extraction ready to review</span>
+                <span className="ml-2 text-muted-foreground">· {extract.latestBalance == null || !extract.balanceDate ? "closing balance or date needs manual review" : "review before saving"}</span>
               </span>
               {duplicate
                 ? <Badge variant="outline" className="border-amber-400 text-amber-700">Already recorded</Badge>
@@ -574,7 +607,7 @@ function StatementDialog({
                     {hasDestinationConflict ? "Account identifiers need your review" : "Choose the statement destination"}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Existing accounts are updated only after you choose one here.
+                    Choose the existing account to use its saved details. Verify the balance and date from the full statement; neither will be taken from the saved account.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -584,6 +617,7 @@ function StatementDialog({
                       size="sm"
                       variant={destinationReviewed && targetAccountId === selectedAccount.id ? "default" : "outline"}
                       onClick={() => chooseDestination(selectedAccount)}
+                      aria-pressed={destinationReviewed && targetAccountId === selectedAccount.id}
                     >
                       Selected: {selectedAccount.bankName} · {selectedAccount.accountNumberMasked || selectedAccount.crnMasked || "saved account"}
                     </Button>
@@ -594,6 +628,7 @@ function StatementDialog({
                       size="sm"
                       variant={destinationReviewed && targetAccountId === candidateAccount.id ? "default" : "outline"}
                       onClick={() => chooseDestination(candidateAccount)}
+                      aria-pressed={destinationReviewed && targetAccountId === candidateAccount.id}
                     >
                       Exact match: {candidateAccount.bankName} · {candidateAccount.accountNumberMasked || candidateAccount.crnMasked || "saved account"}
                     </Button>
@@ -632,7 +667,7 @@ function StatementDialog({
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Bank name *" value={extract.bankName || ""} onChange={event => update("bankName", event.target.value)} required />
-                <EntityPicker entities={entities} value={entityId} onChange={setEntityId} />
+                <EntityPicker entities={entities} value={entityId} onChange={id => { setEntityId(id); setStatementVerified(false); }} />
                 <Field label="Account holder (reference)" value={extract.accountHolder || ""} onChange={event => update("accountHolder", event.target.value)} />
                 <Field label="Account type" value={extract.accountType || ""} onChange={event => update("accountType", event.target.value)} />
                 <Field label="Account number" value={extract.accountNumber || ""} onChange={event => update("accountNumber", event.target.value)} />
@@ -645,9 +680,16 @@ function StatementDialog({
               </div>
             </div>
 
+            {reviewError && <p role="alert" className="text-sm text-destructive">{reviewError}</p>}
+            {targetAccount && destinationReviewed && (
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <input type="checkbox" className="mt-1" checked={statementVerified} onChange={event => setStatementVerified(event.target.checked)} />
+                I verified the selected account, closing balance and balance date against the complete statement.
+              </label>
+            )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button variant="ghost" onClick={reset}>Choose another file</Button>
-              <Button disabled={busy || !destinationReviewed} onClick={confirm}>
+              <Button disabled={busy || !destinationReviewed || !!reviewError || (!!targetAccount && !statementVerified)} onClick={confirm}>
                 {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
                 Confirm reviewed balance
               </Button>

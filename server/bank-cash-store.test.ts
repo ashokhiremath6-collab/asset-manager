@@ -148,6 +148,29 @@ test("an already imported statement cannot be confirmed against a different revi
   assert.equal(duplicate.duplicate, true);
 });
 
+test("verified scanned statement review persists the closing balance using the existing account identity", async () => {
+  const input = {
+    tenantId, userId, accountId, entityId, statementHash: `${tag}-scanned-statement`,
+    bankName: "Test Bank", accountNumber: "100200300", currency: "INR",
+    balanceDate: "2026-10-31", latestBalance: "254001.89",
+  };
+  // Reproduce the old request: the OCR label and masked number were passed
+  // through even after choosing the saved account.
+  await assert.rejects(
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, {
+      ...input, bankName: "Short bank label", accountNumber: "XXXX0300",
+    })),
+    /does not match the selected account/,
+  );
+  const result = await withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input));
+  assert.deepEqual(result, { accountId, duplicate: false });
+  const [saved] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashBalances).where(and(eq(bankCashBalances.accountId, accountId),
+      eq(bankCashBalances.statementHash, input.statementHash))));
+  assert.equal(saved.latestBalance, input.latestBalance);
+  assert.equal(saved.balanceDate, input.balanceDate);
+});
+
 test("restricted runtime role hides another tenant's account without relying on a route predicate", async () => {
   const rows = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
     tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
