@@ -756,29 +756,20 @@ async function apply() {
     await client.query(`ALTER TABLE company_research_reports FORCE ROW LEVEL SECURITY`);
     console.log("[rls] company_research_reports: 4 policies applied, RLS enabled and forced");
 
-    // ── insurance policy documents ──────────────────────────────────────────
-    for (const operation of ["select", "insert", "update", "delete"]) {
-      await client.query(`DROP POLICY IF EXISTS insurance_policy_documents_${operation}_policy ON insurance_policy_documents`);
-    }
-    await client.query(`CREATE POLICY insurance_policy_documents_select_policy ON insurance_policy_documents FOR SELECT USING (tenant_id = current_app_tenant_id())`);
-    await client.query(`CREATE POLICY insurance_policy_documents_insert_policy ON insurance_policy_documents FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
-    await client.query(`CREATE POLICY insurance_policy_documents_update_policy ON insurance_policy_documents FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
-    await client.query(`CREATE POLICY insurance_policy_documents_delete_policy ON insurance_policy_documents FOR DELETE USING (tenant_id = current_app_tenant_id())`);
-    await client.query(`ALTER TABLE insurance_policy_documents ENABLE ROW LEVEL SECURITY`);
-    console.log("[rls] insurance_policy_documents: 4 policies applied, RLS enabled");
-
-    // ── real estate sellers and private documents ──────────────────────────
-    for (const table of ["real_estate_sellers", "real_estate_documents"]) {
+    // Match documentTenantPolicies in shared/schema.ts and preserve the
+    // deployed rule: a missing or empty tenant setting grants no access.
+    const documentTenantPredicate = "tenant_id = NULLIF(current_setting('app.active_tenant_id', true), '')";
+    for (const table of ["insurance_policy_documents", "real_estate_sellers", "real_estate_documents"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
       }
-      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (${documentTenantPredicate})`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (${documentTenantPredicate})`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (${documentTenantPredicate}) WITH CHECK (${documentTenantPredicate})`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (${documentTenantPredicate})`);
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
-      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
-      console.log(`[rls] ${table}: 4 policies applied, RLS enabled and forced`);
+      if (table !== "insurance_policy_documents") await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+      console.log(`[rls] ${table}: document tenant policies applied`);
     }
     await client.query(`
       CREATE OR REPLACE FUNCTION enforce_real_estate_vault_consistency()

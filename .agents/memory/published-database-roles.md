@@ -22,3 +22,9 @@ Do not treat explicit schema policies or a locally generated Drizzle migration a
 **SQL Studio execution lesson:** For support-directed user-run permission repairs, a single atomic `DO` statement avoids ambiguity about which statements the editor executes. A multi-statement selection repeatedly produced no visible result; the single statement produced “Executed. No rows,” and subsequent read-only production inspection confirmed the intended predicates. An empty result is normal for DDL, but always verify the catalog rather than assuming success from the editor alone.
 
 On PostgreSQL 16, a `CREATEROLE` user may create a role but cannot immediately `ALTER` it. Create it with all safe attributes, validate them on later starts, then explicitly grant the new role to the creator so `SET ROLE` is allowed. Do not use `ADMIN current_user`: managed grantors can reject that as granting admin back to the grantor.
+
+Treat a long publish warning as a list of actual catalog changes, not proof of data deletion or a clean code-only release. Compare predicates, role membership, and row-security flags across environments; preserve existing restrictive predicates rather than replacing them merely for parity. In particular, the deployed document policies reject an empty tenant setting and the development setup must preserve that behavior.
+
+**Why:** A single preview bundled legitimate missing isolation predicates, unnecessary replacements of stronger live document policies, and a stale development cash-flow rule that omitted a supported class.
+
+**How to apply:** Inspect the generated SQL, check existing production rows against intended constraints read-only, and rehearse the reviewed batch in an explicitly development-only transaction that rolls back. Recheck the actual Publish screen and live catalog; a rehearsal is not a production migration or tenant-isolation certification.
