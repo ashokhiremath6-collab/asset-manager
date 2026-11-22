@@ -128,7 +128,7 @@
 - [LRS historical statement FX](lrs-dated-statement-fx.md) — source denomination outranks currency labels; convert native marks at dated FX, never multiply stored INR twice.
 - [DBS accrued interest](dbs-accrued-interest.md) — statement investment totals can include bond accrual beyond imported holding market value; reconcile separately, not as a gain.
 - [LRS coupon exits](lrs-coupon-exits.md) — investigate linked sales before interpreting INR-only bond marks; complete exits close positions, partial unit ratios cannot value bonds.
-- [ELN cash-flow evidence](eln-cash-flow-evidence.md) — ELN investments are recorded as amounts, not quantities; do not require unit evidence for an amount-based return.
+- [ELN cash-flow evidence](eln-cash-flow-evidence.md) — keep ELNs excluded from overall LRS XIRR; amount-only records have no units, and bridge valuation is separate.
 - [Task-branch privacy purges](task-branch-privacy-purges.md) — cleaning a task branch does not purge its shared upstream refs; coordinate upstream history cleanup separately.
 - [360 ONE annual report evidence](iifl-annual-report-evidence.md) — annual reports mix prior opening balances, sales, cash lines and TDS; retain them separately until flows are reconciled.
 - [Production reconciliation finality](production-reconciliation-finality.md) — reconciled production positions are final; integrity repairs require exact reviewed items and explicit approval.
