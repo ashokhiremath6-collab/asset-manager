@@ -5097,6 +5097,13 @@ export async function registerRoutes(
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
           const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
+          // Public price history is independent of the portfolio valuation.
+          // A reviewed/manual valuation can still have a verified listing.
+          const priceChartTicker = investmentType === "ORDINARY SHARES"
+            && (!h.securityStatus || h.securityStatus === "listed")
+            && !h.ticker?.toUpperCase().includes("-UNLISTED")
+            ? sym ?? resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market) ?? null
+            : null;
           const investmentCurrency = resolveInvestmentCurrency(h, p);
           const isEln = !!investmentType?.startsWith("ELN");
           // Note counts and face/notional quantities are not interchangeable.
@@ -5300,6 +5307,7 @@ export async function registerRoutes(
             id: h.id,
             name: h.companyName,
             ticker: h.ticker || null,
+            priceChartTicker,
             isin: h.isin || (
               h.rawRowJson && typeof h.rawRowJson === "object"
               && typeof (h.rawRowJson as Record<string, unknown>).ISIN === "string"

@@ -10,6 +10,12 @@ description: Strict forex work scope, simple native-to-INR conversion, and daily
 
 **Rule:** Portfolio-facing requests must never contact Yahoo, AMFI, Groww, or mfapi.in for prices, NAVs, FX, or performance. Use the most recent persisted daily data; if it is missing, use imported statement values or explicit unavailable fields. Explicit historical transaction-FX requests may fetch a bounded public dated series on demand; current-day rates still use the persisted daily source.
 
+An LRS holding's public price chart can use its approved listing even when a reviewed or manual valuation protects the holding from live repricing.
+
+**Why:** Opening a public chart is a separate research action, not a change to what the portfolio is worth.
+
+**How to apply:** Link to the chart using only the approved provider symbol. Do not send ownership, position data, or statement details; do not request prices when the holding opens, guess a ticker for unverified holdings, or substitute public prices into portfolio values.
+
 **Rule — explicitly confirmed by the user:** LRS stock valuations must use completed market closes, retaining the preceding session's close while the relevant overseas market is open, rather than periodically sampled latest-trade prices.
 
 **Why:** The user observed LRS totals rising during the open US session and chose completed closing prices only. Reading a saved cache is not itself proof that its contents are closing prices.

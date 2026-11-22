@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { saveHoldingDate } from "@/lib/save-holding-date";
@@ -49,6 +49,8 @@ export interface ChevronRow {
   deleteConfirmText?: string;
   /** Main description of the investment. */
   name: string;
+  /** A public chart for a listed holding; never inferred from the holding's name. */
+  priceChart?: { ticker: string | null };
   description?: string | null;
   /** Optional investment-specific information directly below the name. */
   nameCaption?: string | null;
@@ -275,6 +277,22 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
+        {row.priceChart && (
+          row.priceChart.ticker && /^[a-z0-9][a-z0-9.-]*$/i.test(row.priceChart.ticker) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <a href={`https://finance.yahoo.com/quote/${encodeURIComponent(row.priceChart.ticker)}/chart/`}
+                  target="_blank" rel="noopener noreferrer"
+                  aria-label="Price movement on Yahoo Finance (opens in a new tab)">
+                  Price movement <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                </a>
+              </Button>
+              <span className="text-xs text-muted-foreground">Yahoo Finance · {row.priceChart.ticker}</span>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Price chart unavailable — no verified market ticker.</p>
+          )
+        )}
         {!readOnly && row.ownerEditable && (
           <div className="flex items-center justify-between gap-3 rounded-md border p-3" data-testid="holding-detail-owner">
             <div className="min-w-0">

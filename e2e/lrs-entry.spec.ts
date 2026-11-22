@@ -372,6 +372,45 @@ test("LRS load failure offers a read retry instead of showing zero holdings", as
   await expect(page.getByTestId("row-lrs-holding-manual-a")).toBeVisible();
 });
 
+test("LRS holding details open the public chart for the verified ticker only", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  const state = await setup(page);
+  state.entries.push(
+    { ...imported, id: "lrs-meta-chart", name: "Ordinary Share, Issuer: Meta Platforms Inc",
+      investmentType: "ORDINARY SHARES", ticker: null, priceChartTicker: "META" },
+    { ...imported, id: "lrs-unmatched-chart", name: "Ordinary Share, Issuer: Unmatched",
+      investmentType: "ORDINARY SHARES", ticker: "UNVERIFIED", priceChartTicker: null },
+  );
+  await page.reload();
+  const detail = page.getByTestId("dialog-holding-detail");
+  const chartLink = detail.getByRole("link", { name: /Price movement on Yahoo Finance/ });
+  const chartUrl = "https://finance.yahoo.com/quote/META/chart/";
+  await context.route(chartUrl, route => route.fulfill({ contentType: "text/plain", body: "Public price chart" }));
+  await page.getByTestId("row-lrs-holding-lrs-meta-chart").click();
+  await expect(chartLink).toHaveAttribute("href", chartUrl);
+  await expect(chartLink).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(chartLink).toBeInViewport();
+  const popupPromise = page.waitForEvent("popup");
+  await chartLink.click();
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL(chartUrl);
+  await popup.close();
+  await expect(detail).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("row-lrs-holding-lrs-unmatched-chart").click();
+  await expect(detail.getByText("Price chart unavailable — no verified market ticker.")).toBeVisible();
+  await expect(chartLink).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("row-lrs-holding-manual-a").click();
+  await expect(chartLink).toHaveCount(0);
+  await expect(detail.getByText(/Price chart unavailable/)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("row-lrs-holding-lrs-meta-chart").click();
+  await expect(chartLink).toBeInViewport();
+  expect(state.writes).toHaveLength(0);
+});
+
 test("holding details label dividends and splits by their recorded event type", async ({ page }, testInfo) => {
   await setup(page);
   await page.route("**/api/trade-transactions", route => route.fulfill(json(

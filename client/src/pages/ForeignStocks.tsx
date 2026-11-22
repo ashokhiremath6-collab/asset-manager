@@ -308,6 +308,9 @@ export default function ForeignStocks() {
       return ({
       id: h.id,
       name: h.name || h.companyName,
+      priceChart: h.investmentType === "ORDINARY SHARES"
+        ? { ticker: typeof h.priceChartTicker === "string" ? h.priceChartTicker : null }
+        : undefined,
       nameCaption: isLrsCouponInstrument(h.investmentType) ? [
         lrsCouponTermsCaption(h),
         inrReturn?.status === "calculated"
