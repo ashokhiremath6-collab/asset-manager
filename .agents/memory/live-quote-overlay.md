@@ -16,6 +16,8 @@ An LRS holding's public price chart can use its approved listing even when a rev
 
 **How to apply:** Link to the chart using only the approved provider symbol. Do not send ownership, position data, or statement details; do not request prices when the holding opens, guess a ticker for unverified holdings, or substitute public prices into portfolio values.
 
+When the user approves only a chart link for a missing listing, keep the exact, verified ISIN match in the chart path. Do not add it to the shared quote resolver, where it could also enable repricing. Existing directory links and non-listed status take precedence.
+
 **Rule — explicitly confirmed by the user:** LRS stock valuations must use completed market closes, retaining the preceding session's close while the relevant overseas market is open, rather than periodically sampled latest-trade prices.
 
 **Why:** The user observed LRS totals rising during the open US session and chose completed closing prices only. Reading a saved cache is not itself proof that its contents are closing prices.

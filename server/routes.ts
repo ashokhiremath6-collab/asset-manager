@@ -356,6 +356,7 @@ import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
 import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
 import { registerLrsPeriodPerformanceRoute } from "./lrs-period-performance";
 import { LrsReadCache } from "./lrs-read-cache";
+import { resolveLrsChartOnlyTicker } from "./lrs-price-chart";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { calculateBracketedXIRR } from "@shared/xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
@@ -5120,11 +5121,16 @@ export async function registerRoutes(
           const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
           // Public price history is independent of the portfolio valuation.
           // A reviewed/manual valuation can still have a verified listing.
-          const priceChartTicker = investmentType === "ORDINARY SHARES"
+          let priceChartTicker: string | null = null;
+          if (investmentType === "ORDINARY SHARES"
             && (!h.securityStatus || h.securityStatus === "listed")
-            && !h.ticker?.toUpperCase().includes("-UNLISTED")
-            ? sym ?? resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market) ?? null
-            : null;
+            && !h.ticker?.toUpperCase().includes("-UNLISTED")) {
+            const approved = sym ? null : resolveSecurityFromDatabase(h, lrsSecurityResolver);
+            priceChartTicker = sym
+              ?? resolveApprovedQuoteSymbol(h, approved ?? null, p.market, lrsSecurityResolver.officialNseSymbols)
+              ?? (!approved && !h.securityId ? resolveLrsChartOnlyTicker(h) : undefined)
+              ?? null;
+          }
           const investmentCurrency = resolveInvestmentCurrency(h, p);
           const isEln = !!investmentType?.startsWith("ELN");
           // Note counts and face/notional quantities are not interchangeable.

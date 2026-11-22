@@ -1625,6 +1625,48 @@ test("LRS list, headline and category share a read, and committed edits invalida
   }
 });
 
+test("LRS exposes verified Nasdaq chart links for statement ISINs without repricing holdings", async () => {
+  const [portfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-lrs-chart-links`, type: "FOREIGN_STOCKS",
+    tenantId: tenantA, userId: userA, entityId: ownerA, currency: "USD",
+  }).returning();
+  const [statement] = await db.insert(snapshots).values({
+    portfolioId: portfolio.id, asOfDate: "2026-10-31",
+    evidenceKind: "DBS_RECONCILED", sourceName: "DBS Investment Statement:chart fixtures",
+  }).returning();
+  const examples = [
+    { name: "Broadcom Inc", code: "AVGO UW", isin: "US11135F1012", chart: "AVGO" },
+    { name: "AXT Inc", code: "AXTI UQ", isin: "US00246W1036", chart: "AXTI" },
+    { name: "Rocket Lab Corp", code: "RKLB UR", isin: "US7731211089", chart: "RKLB" },
+    { name: "SoFi Technologies Inc", code: "SOFI UW", isin: "US83406F1021", chart: "SOFI" },
+    { name: "Unverified code", code: "AVGO UW", isin: null, chart: null },
+    { name: "Conflicting identifier", code: "AVGO UW", isin: "US11135F1012", savedIsin: "US0000000000", chart: null },
+    { name: "Unlisted share", code: "AVGO UW", isin: "US11135F1012", savedTicker: "AVGO-UNLISTED", chart: null },
+  ];
+  const fixtures = await db.insert(equityHoldings).values(examples.map(row => ({
+    snapshotId: statement.id, entityId: ownerA, companyName: `Ordinary Share, Issuer: ${row.name}`,
+    ticker: row.savedTicker ?? null, isin: row.savedIsin ?? null, currency: "USD",
+    rawRowJson: { ISIN: row.isin, securityCode: row.code, nativeCurrency: "USD" },
+    quantity: 10, marketPrice: 25, purchaseValue: 200, currentValue: 250,
+  }))).returning();
+  await advanceWorkspaceRevision(tenantA);
+
+  const list = await request("/api/portfolios/lrs-holdings");
+  assert.equal(list.status, 200);
+  for (const [index, fixture] of fixtures.entries()) {
+    const row = list.body.find((item: any) => item.id === fixture.id);
+    assert.ok(row, examples[index].name);
+    assert.equal(row.priceChartTicker, examples[index].chart, examples[index].name);
+    assert.equal(row.ticker, fixture.ticker);
+    assert.equal(row.marketPrice, 25);
+    assert.equal(row.purchaseValue, 200);
+    assert.equal(row.currentValue, 250);
+    assert.equal(row.liveRepriced, undefined);
+  }
+  const after = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, statement.id));
+  assert.deepEqual(new Map(after.map(row => [row.id, row])), new Map(fixtures.map(row => [row.id, row])));
+});
+
 test("batched LRS holdings keep the latest eligible statement for each owner", async () => {
   const [secondOwner] = await db.insert(entities).values({
     name: `${TAG}-joint-owner`, tenantId: tenantA, userId: userA,

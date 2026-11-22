@@ -437,17 +437,17 @@ test("LRS holding details open the public chart for the verified ticker only", a
   test.setTimeout(60_000);
   const state = await setup(page);
   state.entries.push(
-    { ...imported, id: "lrs-meta-chart", name: "Ordinary Share, Issuer: Meta Platforms Inc",
-      investmentType: "ORDINARY SHARES", ticker: null, priceChartTicker: "META" },
+    { ...imported, id: "lrs-broadcom-chart", name: "Ordinary Share, Issuer: Broadcom Inc",
+      investmentType: "ORDINARY SHARES", ticker: null, priceChartTicker: "AVGO" },
     { ...imported, id: "lrs-unmatched-chart", name: "Ordinary Share, Issuer: Unmatched",
       investmentType: "ORDINARY SHARES", ticker: "UNVERIFIED", priceChartTicker: null },
   );
   await page.reload();
   const detail = page.getByTestId("dialog-holding-detail");
   const chartLink = detail.getByRole("link", { name: /Price movement on Yahoo Finance/ });
-  const chartUrl = "https://finance.yahoo.com/quote/META/chart/";
+  const chartUrl = "https://finance.yahoo.com/quote/AVGO/chart/";
   await context.route(chartUrl, route => route.fulfill({ contentType: "text/plain", body: "Public price chart" }));
-  await page.getByTestId("row-lrs-holding-lrs-meta-chart").click();
+  await page.getByTestId("row-lrs-holding-lrs-broadcom-chart").click();
   await expect(chartLink).toHaveAttribute("href", chartUrl);
   await expect(chartLink).toHaveAttribute("rel", "noopener noreferrer");
   await expect(chartLink).toBeInViewport();
@@ -467,7 +467,7 @@ test("LRS holding details open the public chart for the verified ticker only", a
   await expect(detail.getByText(/Price chart unavailable/)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("row-lrs-holding-lrs-meta-chart").click();
+  await page.getByTestId("row-lrs-holding-lrs-broadcom-chart").click();
   await expect(chartLink).toBeInViewport();
   expect(state.writes).toHaveLength(0);
 });
