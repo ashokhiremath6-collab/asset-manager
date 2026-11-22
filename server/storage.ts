@@ -338,7 +338,7 @@ export interface IStorage {
   createManualTransaction(data: InsertManualTransaction, tx?: DbClient): Promise<ManualTransaction>;
   deleteManualTransaction(id: string): Promise<void>;
   deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
-  getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]>;
+  getTradeTransactions(tenantId: string, tx?: DbClient, tenantPortfolios?: readonly Portfolio[]): Promise<TradeTransaction[]>;
   getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]>;
   getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined>;
   createTradeTransaction(data: InsertTradeTransaction & { id?: string; createdAt?: Date }, tx?: DbClient): Promise<TradeTransaction>;
@@ -1942,7 +1942,7 @@ export class DatabaseStorage implements IStorage {
   // All methods accept an optional tx so callers can run them inside a
   // tenant-context transaction (withTenantDbContext) — required for RLS,
   // which reads app.active_tenant_id set via SET LOCAL on that transaction.
-  async getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]> {
+  async getTradeTransactions(tenantId: string, tx?: DbClient, tenantPortfolios?: readonly Portfolio[]): Promise<TradeTransaction[]> {
     const rows = await (tx ?? db).select().from(tradeTransactions)
       .where(and(eq(tradeTransactions.tenantId, tenantId), activeStockTransactionPredicate()))
       .orderBy(desc(tradeTransactions.tradeDate), desc(tradeTransactions.createdAt));
@@ -1967,7 +1967,7 @@ export class DatabaseStorage implements IStorage {
     const completeRows = projectReviewedIolHistory(projectReviewedZeeHistory(datedRows, tenantId), tenantId);
     const { attachReviewedHistoryPortfolioScope } = await import("./reviewed-history-portfolio-scope");
     return attachReviewedHistoryPortfolioScope(completeRows,
-      await this.getPortfolios(undefined, tenantId, tx), tenantId);
+      tenantPortfolios ?? await this.getPortfolios(undefined, tenantId, tx), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(

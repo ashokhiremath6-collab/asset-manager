@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useHistoryPanelActive } from "@/components/HistoryModeControls";
 import { formatAssetDate } from "@shared/asset-date";
 import { Button } from "@/components/ui/button";
 
@@ -60,6 +61,7 @@ export function LrsStatementHistory({
   onImportHistorical: () => void;
   embedded?: boolean;
 }) {
+  const panelActive = useHistoryPanelActive();
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string | null>(null);
   const scope = `${entityIds === null ? "all" : entityIds.join(",")}|${includeUnassigned}`;
@@ -90,6 +92,7 @@ export function LrsStatementHistory({
   const datesQuery = useQuery({
     queryKey: ["lrs-statement-history-dates", scope],
     queryFn: () => load(),
+    enabled: panelActive,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

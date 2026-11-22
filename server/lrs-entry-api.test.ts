@@ -1624,3 +1624,38 @@ test("LRS list, headline and category share a read, and committed edits invalida
     storage.getTradeTransactions = originalLedgerRead;
   }
 });
+
+test("batched LRS holdings keep the latest eligible statement for each owner", async () => {
+  const [secondOwner] = await db.insert(entities).values({
+    name: `${TAG}-joint-owner`, tenantId: tenantA, userId: userA,
+  }).returning();
+  const [portfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-batched-statements`, type: "FOREIGN_STOCKS",
+    tenantId: tenantA, userId: userA, currency: "INR",
+  }).returning();
+  const statements = await db.insert(snapshots).values([
+    ...Array.from({ length: 12 }, (_, index) => ({
+      portfolioId: portfolio.id, asOfDate: `2025-${String(index + 1).padStart(2, "0")}-28`,
+      evidenceKind: "DBS_RECONCILED", sourceName: `DBS Investment Statement:historical-${index}`,
+    })),
+    { portfolioId: portfolio.id, asOfDate: "2026-01-31", evidenceKind: "DBS_RECONCILED", sourceName: "DBS Investment Statement:owner-a" },
+    { portfolioId: portfolio.id, asOfDate: "2026-02-28", evidenceKind: "HISTORY_ONLY", sourceName: "DBS Investment Statement:history-only" },
+    { portfolioId: portfolio.id, asOfDate: "2026-03-31", evidenceKind: "DBS_RECONCILED", sourceName: "DBS Investment Statement:empty" },
+  ]).returning();
+  const source = await db.insert(equityHoldings).values(statements.slice(0, -1).map((statement, index) => ({
+    snapshotId: statement.id, entityId: index === 11 ? secondOwner.id : ownerA,
+    companyName: `${TAG}-synthetic-holding-${index}`, currency: "INR",
+    quantity: 1, purchaseValue: 50, currentValue: 100 + index,
+  }))).returning();
+  await advanceWorkspaceRevision(tenantA);
+
+  const list = await request("/api/portfolios/lrs-holdings");
+  assert.equal(list.status, 200);
+  const rows = list.body.filter((row: any) => row.portfolioId === portfolio.id);
+  assert.deepEqual(rows.map((row: any) => [row.id, row.currentValueInr]).sort(), [
+    [source[11].id, 111], [source[12].id, 112],
+  ].sort());
+  const scoped = await request(`/api/lrs/headline?entityIds=${secondOwner.id}`);
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.body.totalValueInr, 111);
+});

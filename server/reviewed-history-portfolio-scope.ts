@@ -2,7 +2,7 @@ type Row = Record<string, any>;
 
 /** Fill report scope from the tenant-owned parent, never from a guessed asset class. */
 export function attachReviewedHistoryPortfolioScope<T extends Row>(
-  rows: T[], portfolios: Row[], tenantId: string,
+  rows: T[], portfolios: readonly Row[], tenantId: string,
 ): T[] {
   const parents = new Map(portfolios.filter(parent => parent.tenantId === tenantId)
     .map(parent => [parent.id, parent]));

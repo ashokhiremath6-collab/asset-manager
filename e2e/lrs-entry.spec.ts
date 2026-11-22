@@ -3,14 +3,18 @@ import { clickEntryAction } from "./entry-menu";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 
-test("LRS Compare submits once and the same dates can be retried after an error", async ({ page }) => {
+test("LRS statement history loads on open and Compare can retry the same dates", async ({ page }) => {
   await setup(page);
   let comparisons = 0;
+  let dateRequests = 0;
   let finish: (() => void) | undefined;
   await page.route(url => url.pathname === "/api/lrs/statement-history", async route => {
     const query = new URL(route.request().url()).searchParams;
     const dates = ["2026-09-30", "2026-10-31"];
-    if (!query.has("from")) return route.fulfill(json({ dates, bridge: null }));
+    if (!query.has("from")) {
+      dateRequests++;
+      return route.fulfill(json({ dates, bridge: null }));
+    }
     comparisons++;
     expect(query.get("from")).toBe("2026-09-30");
     expect(query.get("to")).toBe("2026-11-20");
@@ -29,9 +33,12 @@ test("LRS Compare submits once and the same dates can be retried after an error"
   });
   await page.reload();
   const workspace = page.getByTestId("history-workspace");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toBeVisible();
+  expect(dateRequests, "the holdings must load without requesting statement history").toBe(0);
   await workspace.locator("summary").first().click();
   await page.getByLabel("LRS bridge start date", { exact: true }).fill("2026-09-30");
   await page.getByLabel("LRS bridge end date", { exact: true }).fill("2026-11-20");
+  expect(dateRequests).toBe(1);
   const compare = workspace.getByRole("button", { name: "Compare values" });
   await compare.click();
   await expect(workspace.getByRole("button", { name: "Comparing…" })).toBeDisabled();
@@ -51,6 +58,10 @@ test("LRS Compare submits once and the same dates can be retried after an error"
   });
   await expect(compare).toBeEnabled();
   expect(comparisons).toBe(2);
+  await workspace.getByRole("button", { name: "Period XIRR", exact: true }).click();
+  await workspace.getByRole("button", { name: "Movement bridge", exact: true }).click();
+  await expect(workspace.getByText("Statements used: 30-09-26 → 31-10-26")).toBeVisible();
+  expect(dateRequests).toBe(1);
 });
 
 async function openStatementReview(page: Page, mismatch = false) {

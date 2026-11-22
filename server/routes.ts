@@ -1066,6 +1066,10 @@ async function loadPersistedLiveQuotes(): Promise<void> {
 async function getLiveQuotes(symbols: string[], displayOnly = false): Promise<Record<string, DailyQuote>> {
   if (displayOnly) await loadMarketCacheForDisplay(liveQuoteCache.size > 0, loadPersistedLiveQuotes);
   else await loadPersistedLiveQuotes();
+  return readLoadedClosingQuotes(symbols);
+}
+
+function readLoadedClosingQuotes(symbols: string[]): Record<string, DailyQuote> {
   const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
@@ -4766,11 +4770,18 @@ export async function registerRoutes(
   // Batch: flattened holdings across all LRS portfolios (latest snapshot each),
   // powering the LRS list view. Entity/group scoping happens client-side.
   const computeAuthoritativeLrsHoldings = async (tenantId: string, userId: string) => {
+    const startedAt = performance.now();
+    const timings: Record<string, number> = {};
+    const timed = async <T,>(name: string, read: () => Promise<T>): Promise<T> => {
+      const start = performance.now();
+      try { return await read(); }
+      finally { timings[name] = Math.round(performance.now() - start); }
+    };
     try {
-      const [allPortfolios, allEntities] = await Promise.all([
+      const [allPortfolios, allEntities] = await timed("scope", () => Promise.all([
         storage.getPortfolios(undefined, tenantId),
         storage.getEntities(undefined, tenantId),
-      ]);
+      ]));
       const entityMap: Record<string, string> = {};
       for (const e of allEntities) entityMap[e.id] = e.name;
       const isConsolidated = (name: string) => {
@@ -4780,48 +4791,54 @@ export async function registerRoutes(
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
       const lrsPortfolioIds = lrsPortfolios.map(p => p.id);
-      const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors, snapshotRows, holdingRows } = await withTenantDbContext(
-        userId,
-        tenantId,
-        async (tx) => {
+      // These global, read-only market sources can warm while the tenant
+      // register loads. Await them when pricing, not before reading holdings.
+      const closingCache = lrsPortfolioIds.length ? timed("closingCache", loadPersistedLiveQuotes) : Promise.resolve();
+      const [source, lrsSecurityResolver] = await Promise.all([
+        timed("tenantRegister", () => withTenantDbContext(userId, tenantId, async tx => {
           const lrsCategoryAssignments = await tx.select({
-          portfolioId: stockCategoryAssignments.portfolioId,
-          securityId: stockCategoryAssignments.securityId,
-          normalizedIsin: stockCategoryAssignments.normalizedIsin,
-          normalizedTicker: stockCategoryAssignments.normalizedTicker,
-          categoryId: stockCategories.id,
-          categoryName: stockCategories.name,
-          ownerKey: stockCategoryAssignments.ownerKey,
-          allocatedQuantity: stockCategoryAssignments.allocatedQuantity,
-        }).from(stockCategoryAssignments).innerJoin(
-          stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
+            portfolioId: stockCategoryAssignments.portfolioId,
+            securityId: stockCategoryAssignments.securityId,
+            normalizedIsin: stockCategoryAssignments.normalizedIsin,
+            normalizedTicker: stockCategoryAssignments.normalizedTicker,
+            categoryId: stockCategories.id,
+            categoryName: stockCategories.name,
+            ownerKey: stockCategoryAssignments.ownerKey,
+            allocatedQuantity: stockCategoryAssignments.allocatedQuantity,
+          }).from(stockCategoryAssignments).innerJoin(
+            stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
           ).where(eq(stockCategoryAssignments.tenantId, tenantId));
-          const lrsLedgerTransactions = await storage.getTradeTransactions(tenantId, tx);
+          const lrsLedgerTransactions = await timed("ledger", () => storage.getTradeTransactions(tenantId, tx, allPortfolios));
           const lrsHistoryEvents = await tx.select().from(lrsRecordHistoryEvents)
             .where(eq(lrsRecordHistoryEvents.tenantId, tenantId));
           const metadata = await tx.select().from(lrsEntryMetadata)
             .where(eq(lrsEntryMetadata.tenantId, tenantId));
           const advisors = await tx.select().from(lrsAdvisors)
             .where(eq(lrsAdvisors.tenantId, tenantId));
-          // Two bounded reads replace one query per historical snapshot.
-          // Retain all snapshots: the existing selector decides the current
-          // owner-aware position, including partial statement coverage.
-          const snapshotRows = lrsPortfolioIds.length
-            ? (await tx.select({ snapshot: snapshots }).from(snapshots)
+          // Retain all snapshots, including empty ones. The owner-aware
+          // selector and historical continuity still need the full evidence.
+          const register = lrsPortfolioIds.length
+            ? await timed("snapshotsAndHoldings", async () => tx.select({ snapshot: snapshots, holding: equityHoldings }).from(snapshots)
                 .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
+                .leftJoin(equityHoldings, eq(equityHoldings.snapshotId, snapshots.id))
                 .where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.id, lrsPortfolioIds)))
-                .orderBy(desc(snapshots.createdAt))).map(row => row.snapshot)
+                .orderBy(desc(snapshots.createdAt)))
             : [];
-          const holdingRows = lrsPortfolioIds.length
-            ? (await tx.select({ holding: equityHoldings }).from(equityHoldings)
-                .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
-                .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
-                .where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.id, lrsPortfolioIds))))
-                .map(row => row.holding)
-            : [];
-          return { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors, snapshotRows, holdingRows };
-        },
-      );
+          const snapshotById = new Map<string, typeof snapshots.$inferSelect>();
+          const holdingRows: Array<typeof equityHoldings.$inferSelect> = [];
+          for (const { snapshot, holding } of register) {
+            snapshotById.set(snapshot.id, snapshot);
+            if (holding) holdingRows.push(holding);
+          }
+          const correctedLrsHoldings = await timed("corrections", () => overlayHoldingRows(tx, tenantId, "equity_holding", holdingRows));
+          return { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors,
+            snapshotRows: [...snapshotById.values()], holdingRows, correctedLrsHoldings };
+        })),
+        timed("securityDirectory", () => loadSecurityQuoteResolver()),
+      ]);
+      const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors,
+        snapshotRows, holdingRows, correctedLrsHoldings } = source;
+      const projectionStartedAt = performance.now();
       const lrsMetadataByHoldingId = new Map(metadata.map((row) => [row.holdingId, row]));
       const lrsAdvisorNameById = new Map(advisors.map((row) => [row.id, row.name]));
       // User edits are append-only corrections. Resolve the current version
@@ -4962,7 +4979,6 @@ export async function registerRoutes(
           nativePurchaseValue: nativeAvgCost * quantity,
         };
       };
-      const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
       const lrsHoldingsBySnapshot = new Map<string, typeof holdingRows>();
@@ -4971,8 +4987,15 @@ export async function registerRoutes(
         grouped.push(holding);
         lrsHoldingsBySnapshot.set(holding.snapshotId!, grouped);
       }
+      const snapshotsByPortfolio = new Map<string, typeof snapshotRows>();
+      for (const snapshot of snapshotRows) {
+        if (!snapshot.portfolioId) continue;
+        const grouped = snapshotsByPortfolio.get(snapshot.portfolioId) || [];
+        grouped.push(snapshot);
+        snapshotsByPortfolio.set(snapshot.portfolioId, grouped);
+      }
       const rawLrsCandidates = lrsPortfolios.map((p: any) => {
-        const entries = snapshotRows.filter(snapshot => snapshot.portfolioId === p.id)
+        const entries = (snapshotsByPortfolio.get(p.id) || [])
           .map(snapshot => ({
             latest: snapshot,
             holdings: (lrsHoldingsBySnapshot.get(snapshot.id) || []).map(holding => ({
@@ -4984,12 +5007,6 @@ export async function registerRoutes(
         const { latest, holdings } = current;
         return { portfolio: p, p, latest, holdings, partial: current.partial };
       }).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; partial: boolean }>;
-      const correctedLrsHoldings = await overlayHoldingReadForUser(
-        userId,
-        tenantId,
-        "equity_holding",
-        holdingRows,
-      );
       const correctedLrsById = new Map(correctedLrsHoldings.map((holding) => [holding.id, holding]));
       const lrsPortfolioById = new Map(lrsPortfolios.map(p => [p.id, p]));
       const lrsSnapshotById = new Map(snapshotRows.map(snapshot => [snapshot.id, snapshot]));
@@ -5064,9 +5081,9 @@ export async function registerRoutes(
           lrsLedgerByIdentity.set(key, identityRows);
         }
       }
-      // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
+      // Both quote and FX overlays use the same verified completed-close
+      // cache observation; neither makes a provider request.
       const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
-      const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
       const lrsCurrencies = new Set<string>();
       for (const { p, holdings } of lrsData) {
         for (const holding of holdings) {
@@ -5074,10 +5091,14 @@ export async function registerRoutes(
           if (currency && currency !== "INR") lrsCurrencies.add(currency);
         }
       }
-      const lrsFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
-      await Promise.all(Array.from(lrsCurrencies).map(async (currency) => {
-        lrsFx.set(currency, await getPersistedClosingFxRate(currency));
-      }));
+      const fxSymbols = [...lrsCurrencies].map(currency => `${currency}INR=X`);
+      timings.selectionAndLedgerProjection = Math.round(performance.now() - projectionStartedAt);
+      if (lrsAllSymbols.length || fxSymbols.length) await timed("closingCacheWait", () => closingCache);
+      const quotes = readLoadedClosingQuotes([...lrsAllSymbols, ...fxSymbols]);
+      const fxDate = currentIstIsoDate();
+      const lrsFx = new Map([...lrsCurrencies].map(currency =>
+        [currency, resolvePersistedFxQuote(currency, fxDate, quotes[`${currency}INR=X`])] as const));
+      const valueStartedAt = performance.now();
       for (const { p, latest, holdings, symByHolding } of lrsData) {
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
@@ -5377,9 +5398,17 @@ export async function registerRoutes(
           });
         }
       }
-      return applyLrsDisplayPurchaseDates(rows);
-    } catch (err: any) {
-      throw err;
+      const valuedRows = applyLrsDisplayPurchaseDates(rows);
+      timings.valuation = Math.round(performance.now() - valueStartedAt);
+      return valuedRows;
+    } finally {
+      const totalMs = Math.round(performance.now() - startedAt);
+      if (totalMs >= 1_000) {
+        diagnostic("lrs.holdings_read", { elapsedMs: totalMs });
+        for (const [stage, elapsedMs] of Object.entries(timings)) {
+          if (elapsedMs >= 100) diagnostic("lrs.holdings_phase", { stage, elapsedMs });
+        }
+      }
     }
   };
 

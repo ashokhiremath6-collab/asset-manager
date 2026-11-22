@@ -33,6 +33,12 @@ Related LRS views should share an unfiltered authoritative read and apply their 
 
 **How to apply:** Resolve membership first, isolate cached data by tenant and user, and retain the existing snapshot-selection and financial evidence policies. A write must prevent pre-write in-flight reads from repopulating the cache. Give consumers independent row copies, and never cache a failed read as an empty portfolio.
 
+Keep LRS statement-date discovery off the initial holdings load. A collapsed disclosure still mounts its React content; gate the read on the active panel without discarding dates or completed results.
+
+**Why:** The closed history panel was adding a database request during the same initial load as the authoritative holdings. Unmounting on tab changes would instead discard a reviewed comparison.
+
+**How to apply:** Overlap the established closing-quote and security-directory reads with the tenant register, rather than bypassing their validity checks. Keep empty and history-only snapshot evidence for the existing owner selector; use correlated phase timings to diagnose remaining live latency before changing the financial data path.
+
 Public market-cache display reads must not make every wealth page wait behind the same slow persisted-cache reload. Financial import/review reads retain their awaited-read contract.
 
 **Why:** Production timings showed a roughly 20-second dashboard request spending 16 seconds in market overlays while the shared NAV cache database reads repeatedly timed out. Increasing cache freshness polling alone can worsen availability when every page joins the slow reload.
