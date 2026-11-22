@@ -3,6 +3,56 @@ import { clickEntryAction } from "./entry-menu";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 
+test("LRS Compare submits once and the same dates can be retried after an error", async ({ page }) => {
+  await setup(page);
+  let comparisons = 0;
+  let finish: (() => void) | undefined;
+  await page.route(url => url.pathname === "/api/lrs/statement-history", async route => {
+    const query = new URL(route.request().url()).searchParams;
+    const dates = ["2026-09-30", "2026-10-31"];
+    if (!query.has("from")) return route.fulfill(json({ dates, bridge: null }));
+    comparisons++;
+    expect(query.get("from")).toBe("2026-09-30");
+    expect(query.get("to")).toBe("2026-11-20");
+    if (comparisons === 1) {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return route.fulfill({ ...json({ message: "Could not load dated LRS statement history" }), status: 503 });
+    }
+    return route.fulfill(json({ dates, bridge: {
+      from: "2026-09-30", to: "2026-11-20", complete: true, note: "ELNs use face value",
+      startValueInr: 100, endValueInr: 125, changeInr: 25, groups: [{
+        name: "Listed positions", entityId: "owner-a", startStatementDate: "2026-09-30",
+        endStatementDate: "2026-10-31", startValueInr: 100, endValueInr: 125, changeInr: 25,
+        startPositions: [], endPositions: [], reasons: [],
+      }],
+    } }));
+  });
+  await page.reload();
+  const workspace = page.getByTestId("history-workspace");
+  await workspace.locator("summary").first().click();
+  await page.getByLabel("LRS bridge start date", { exact: true }).fill("2026-09-30");
+  await page.getByLabel("LRS bridge end date", { exact: true }).fill("2026-11-20");
+  const compare = workspace.getByRole("button", { name: "Compare values" });
+  await compare.click();
+  await expect(workspace.getByRole("button", { name: "Comparing…" })).toBeDisabled();
+  await expect.poll(() => comparisons).toBe(1);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  finish!();
+  await expect(workspace.getByRole("alert")).toContainText("Could not load dated LRS statement history");
+  await compare.click();
+  await expect(workspace.getByText("Statements used: 30-09-26 → 31-10-26")).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(compare).toBeEnabled();
+  expect(comparisons).toBe(2);
+});
+
 async function openStatementReview(page: Page, mismatch = false) {
   await setup(page);
   const groups = ["Cash", "Equity"].map((classification, i) => ({

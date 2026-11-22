@@ -86,7 +86,7 @@ import {
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { LRS_INVESTMENT_TYPES, toLrsDisplayInvestmentType, isLrsCouponInstrument } from "@shared/lrs-entry";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -5475,70 +5475,102 @@ export async function registerRoutes(
   app.get("/api/lrs/statement-history", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const { buildLrsStatementBridge, lrsStatementDates, nearestLrsStatementDate } = await import("./lrs-statement-history");
-      const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
-        const [portfolios, snapshots, entities] = await Promise.all([
-          storage.getPortfolios(undefined, tenantId, tx),
-          storage.getSnapshotsByTenantId(tenantId, tx),
-          storage.getEntities(undefined, tenantId, tx),
-        ]);
-        return { portfolios, snapshots, entities };
-      });
+      const { buildLrsStatementBridge, lrsStatementDates } = await import("./lrs-statement-history");
       const rawIds = typeof req.query.entityIds === "string"
         ? req.query.entityIds.split(",").filter(Boolean) : null;
-      const validIds = new Set(data.entities.map(entity => entity.id));
-      if (rawIds?.some(id => !validIds.has(id))) {
+      const ids = rawIds ? new Set(rawIds) : null;
+      const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (rawIds?.length) {
+          const entities = await storage.getEntities(undefined, tenantId, tx);
+          const validIds = new Set(entities.map(entity => entity.id));
+          if (rawIds.some(id => !validIds.has(id))) return null;
+        }
+        const selectedPortfolios = (await tx.select({
+          id: portfolios.id, name: portfolios.name, entityId: portfolios.entityId, market: portfolios.market,
+        }).from(portfolios).where(and(eq(portfolios.tenantId, tenantId), eq(portfolios.type, "FOREIGN_STOCKS"))))
+          .filter(portfolio => !ids || (portfolio.entityId ? ids.has(portfolio.entityId) : req.query.includeUnassigned === "1"));
+        const selectedSnapshots = selectedPortfolios.length ? await tx.select({
+          id: snapshots.id, portfolioId: snapshots.portfolioId, asOfDate: snapshots.asOfDate,
+          sourceName: snapshots.sourceName, createdAt: snapshots.createdAt,
+        }).from(snapshots).where(and(
+          inArray(snapshots.portfolioId, selectedPortfolios.map(p => p.id)),
+          like(snapshots.sourceName, "DBS Investment Statement:%"),
+        )) : [];
+        return { portfolios: selectedPortfolios, snapshots: selectedSnapshots };
+      });
+      if (!data) {
         res.status(400).json({ message: "Unknown entity in LRS history scope" }); return;
       }
-      const ids = rawIds ? new Set(rawIds) : null;
-      const portfolios = data.portfolios.filter(portfolio =>
-        portfolio.type === "FOREIGN_STOCKS" &&
-        (!ids || (portfolio.entityId ? ids.has(portfolio.entityId) : req.query.includeUnassigned === "1")));
-      const portfolioIds = new Set(portfolios.map(portfolio => portfolio.id));
-      const snapshots = data.snapshots.filter(snapshot =>
-        snapshot.portfolioId && portfolioIds.has(snapshot.portfolioId) &&
-        snapshot.sourceName?.startsWith("DBS Investment Statement:"));
-      const dates = lrsStatementDates(snapshots);
+      const portfolioIds = new Set(data.portfolios.map(portfolio => portfolio.id));
+      const dates = lrsStatementDates(data.snapshots);
       const requestedFrom = typeof req.query.from === "string" ? req.query.from : "";
       const requestedTo = typeof req.query.to === "string" ? req.query.to : "";
       if (!requestedFrom && !requestedTo) { res.json({ dates, bridge: null }); return; }
       if (!isValidIso(requestedFrom) || !isValidIso(requestedTo) || requestedFrom >= requestedTo) {
         res.status(400).json({ message: "Choose valid start and end dates, with the start before the end" }); return;
       }
-      const from = nearestLrsStatementDate(dates, requestedFrom);
-      const to = nearestLrsStatementDate(dates, requestedTo);
-      if (!from || !to) {
+      if (!dates.length) {
         res.status(400).json({ message: "No imported DBS statements are available for this scope" }); return;
       }
-      if (from >= to) {
-        res.status(400).json({ message: `Both selected dates resolve to the same statement (${from}). Choose a wider interval or upload another statement.` }); return;
-      }
-      const bridge = await buildLrsStatementBridge({
-        portfolios,
-        snapshots,
-        from, to,
-        getHoldings: snapshotId => withTenantDbContext(getUserId(req), tenantId, tx =>
-          storage.getHoldingsBySnapshot(snapshotId, tx)),
+      const { lrsBridgeMarketLookup } = await import("./lrs-bridge-market");
+      const [quoteResolver] = await Promise.all([loadSecurityQuoteResolver(), loadPersistedLiveQuotes()]);
+      const portfolioMarkets = new Map(data.portfolios.map(p => [p.id, p.market]));
+      const priceLookup = lrsBridgeMarketLookup((holding, portfolioId) =>
+        resolveDatabaseFirstQuoteSymbol(holding, quoteResolver, portfolioMarkets.get(portfolioId)), {
+        cachedClose: (symbol, currency) => {
+          const quote = liveQuoteCache.get(symbol);
+          const date = quoteDate(quote, symbol);
+          return quote?.priceBasis === "completed-close" && quote.currency === currency &&
+            date && Number.isFinite(quote.price) && quote.price > 0
+            ? { marketValue: quote.price, priceDate: date } : null;
+        },
+      });
+      const bridgePromise = buildLrsStatementBridge({
+        ...data,
+        from: requestedFrom, to: requestedTo, policy: "month-end",
+        getSelectedHoldings: snapshotIds => withTenantDbContext(getUserId(req), tenantId, async tx => {
+          const rows = await tx.select().from(equityHoldings).where(inArray(equityHoldings.snapshotId, snapshotIds));
+          const bySnapshot = new Map<string, typeof rows>();
+          for (const row of rows) {
+            if (!row.snapshotId) continue;
+            const bucket = bySnapshot.get(row.snapshotId) || [];
+            bucket.push(row);
+            bySnapshot.set(row.snapshotId, bucket);
+          }
+          return bySnapshot;
+        }),
         getFx: (currency, date) => getDatedFxRate(currency, date),
+        valueHolding: (holding, portfolio, date) => priceLookup({
+          ...holding, companyName: holding.companyName || "", quantity: holding.quantity ?? 0,
+        }, portfolio, date),
       });
       // These are evidence rows, NOT a reconciled external cash-flow series:
       // security/cash/FX legs and repeated statement extracts may overlap.
       // Never subtract their sum from the statement change as "investment gain."
-      const allowedHashes = new Set(snapshots
+      const allowedHashes = new Set(data.snapshots
         .filter(snapshot => {
           const date = parseSnapshotAsOf(snapshot.asOfDate);
-          return date && date <= to;
+          return date && date <= requestedTo;
         })
         .map(snapshot => snapshot.sourceName?.slice("DBS Investment Statement:".length))
         .filter((hash): hash is string => !!hash && hash !== "unknown"));
-      const activityRows = await withTenantDbContext(getUserId(req), tenantId, tx =>
-        storage.getTradeTransactions(tenantId, tx));
+      const activityPromise = portfolioIds.size && allowedHashes.size
+        ? withTenantDbContext(getUserId(req), tenantId, tx =>
+          tx.select().from(tradeTransactions).where(and(
+            eq(tradeTransactions.tenantId, tenantId),
+            eq(tradeTransactions.parserVersion, "dbs-lrs-v1"),
+            inArray(tradeTransactions.portfolioId, [...portfolioIds]),
+            inArray(tradeTransactions.sourceFileHash, [...allowedHashes]),
+            activeStockTransactionPredicate(),
+          )))
+        : Promise.resolve([]);
+      const [bridge, activityRows] = await Promise.all([bridgePromise, activityPromise]);
       const activity = activityRows.filter(row => {
         const date = normalizeDateToIso(row.tradeDate);
         return row.portfolioId && portfolioIds.has(row.portfolioId) &&
           row.parserVersion === "dbs-lrs-v1" &&
           !!row.sourceFileHash && allowedHashes.has(row.sourceFileHash) &&
-          !!date && date > from && date <= to;
+          !!date && date > requestedFrom && date <= requestedTo;
       }).map(row => ({
         date: normalizeDateToIso(row.tradeDate)!,
         action: row.action, name: row.name, currency: row.currency || "INR",

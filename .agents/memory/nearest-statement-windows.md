@@ -3,7 +3,7 @@ name: Nearest statement date windows
 description: Approved calendar-date selection for statement-based history and period XIRR, with actual-window disclosure.
 ---
 
-**Rule:** Investment sections backed by dated statements may accept arbitrary requested dates and select the nearest saved observation for each investment and boundary. Equal-distance ties choose the earlier observation. Exclude future evidence.
+**Rule:** Investment sections backed by dated statements may accept arbitrary requested dates and select the nearest saved observation for each investment and boundary. Equal-distance ties choose the earlier observation. Exclude future evidence. LRS Movement has its own month-end rule below; it is not a period XIRR.
 
 **Why:** The user approved extending LRS's unrestricted calendar selection to other statement-based sections, including period XIRR, instead of requiring exact saved statement dates.
 
@@ -44,3 +44,9 @@ Period-return date selection should have an explicit Calculate XIRR action and a
 **Why:** The user specifically requested the missing button and combined figure in Equity Mutual Funds after selecting two dates.
 
 **How to apply:** Date edits invalidate the displayed result until calculation is requested. Aggregate scoped dated cash flows, including exited investments; separate currencies and disclose partial coverage. Do not use only current holdings or a weighted average of percentages.
+
+**LRS Movement rule:** For each boundary, use the latest completed month-end statement set for the owner, including a statement dated on the boundary if it is month-end. Between reports carry statement marks where a verified dated quote or NAV is unavailable. Before maturity use documented native ELN face value, not its market mark or an inferred payoff.
+
+**Why:** The user requested 30 September to 20 November without forward-looking evidence or variable market marks on ELNs. They wanted changes driven by dated repricing, not by moving FX or a comparison falsely reported as XIRR.
+
+**How to apply:** Use common opening FX, disclose valuation and statement dates, and do not resurrect an obsolete section from the owner's prior reports. Require recorded principal or a DBS nominal corroborated by native par cost; do not treat arbitrary quantities or cost as face. Keep maturity and return diagnostics separate from the valuation policy.

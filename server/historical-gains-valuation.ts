@@ -263,6 +263,8 @@ async function resolveIsinSymbols(isin: string): Promise<string[]> {
 /** Price lookup policy is explicit: other reports retain their strict freshness rule. */
 export async function stockCloseOnOrBefore(input: {
   symbol: string; date: string; currency: string; nearestPrior?: boolean;
+  requireReportedCurrency?: boolean;
+  requireInstrumentType?: string;
   fetchChart?: (start: string, end: string) => Promise<any>;
 }): Promise<HistoricalHoldingValue | null> {
   const fetchChart = input.fetchChart ?? (async (start: string, end: string) => {
@@ -283,6 +285,9 @@ export async function stockCloseOnOrBefore(input: {
   for (const start of starts) {
     try {
       const result = await fetchChart(start, addDaysIso(input.date, 1));
+      if (input.requireInstrumentType && result?.meta?.instrumentType !== input.requireInstrumentType) return null;
+      if (input.requireReportedCurrency && typeof result?.meta?.currency !== "string") return null;
+      if (input.requireReportedCurrency && !result.meta.currency.trim()) return null;
       if (!isAcceptableQuoteCurrency(result?.meta?.currency, input.currency)) return null;
       const quotes = (result?.quotes || []).map((q: any) => ({
         date: quoteDateIso(q?.date), price: Number(q?.close),

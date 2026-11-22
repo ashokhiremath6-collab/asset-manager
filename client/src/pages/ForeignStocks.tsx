@@ -31,7 +31,6 @@ import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
 import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
-import { LrsStatementHistory } from "@/components/LrsStatementHistory";
 import { LrsHistoryWorkspace } from "@/components/LrsHistoryWorkspace";
 import { LrsDiagnosticsPanel, type LrsDiagnostics, type LrsHeadlineDiagnostics } from "@/components/LrsDiagnosticsPanel";
 import { ActionsMenu } from "@/components/ActionsMenu";
@@ -433,7 +432,6 @@ export default function ForeignStocks() {
     queryClient.invalidateQueries({ queryKey: ["lrs-aggregate-xirr"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-category-xirr"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-dates"] });
-    queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-bridge"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["family"] });
   };
@@ -581,7 +579,6 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lrs/statements"] });
       queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-dates"] });
-      queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-bridge"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
       invalidateLrsValues();
     } catch (err: any) {
