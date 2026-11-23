@@ -23,7 +23,7 @@ const blankSetup = (): SetupDraft => ({ baselineDate: today(), commitment: 0, ca
 const blankDistribution = (): AifDistribution => ({
   distributionDate: today(), receiptDate: today(), reference: "", currency: "INR", status: "PROVISIONAL",
   components: [], withholding: 0, deductions: 0, deductionsDescription: "", netReceipt: 0, taxYear: "", taxReference: "",
-  unresolvedReason: "", cancelledUnits: 0, unitCost: null, capitalReviewReason: "", bankAccountId: "", bankTreatment: "NEW_CREDIT",
+  unresolvedReason: "", cancelledUnits: 0, unitCost: null, capitalReviewReason: "", bankAccountId: "", bankTreatment: "NO_BANK_LINK",
   bankEvidence: "", existingCashFlowId: null, attachmentId: null,
 });
 const blankTax = (): AifTax => ({ taxYear: "", date: today(), form: "", reference: "", character: "", income: 0, loss: 0, withholding: 0, alreadyRecorded: false, recordedReference: "", attachmentId: null });
@@ -39,12 +39,12 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const [fund, setFund] = useState(portfolioId);
   const [draftSetup, setDraftSetup] = useState<SetupDraft>(blankSetup);
   const newDistribution = (): AifDistribution => principalInterestPayment ? {
-    ...blankDistribution(), currency: paymentCurrency.toUpperCase(), status: "FINAL",
+    ...blankDistribution(), currency: paymentCurrency.toUpperCase(), status: "FINAL", bankTreatment: "NEW_CREDIT",
     components: [
       { kind: "RETURN_OF_CAPITAL", amount: 0, character: "", description: "Principal repayment" },
       { kind: "INTEREST", amount: 0, character: "", description: "Interest" },
     ],
-  } : blankDistribution();
+  } : { ...blankDistribution(), currency: paymentCurrency.toUpperCase() };
   const [draft, setDraft] = useState<AifDistribution>(newDistribution);
   const [taxDraft, setTaxDraft] = useState<AifTax>(blankTax);
   const [reason, setReason] = useState("");
@@ -82,6 +82,9 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const allowedBanks = (options?.bankAccounts || []).filter(b => b.entityId === effectiveEntity && (!b.currency || b.currency === draft.currency));
   const selectedFundEntity = selectedFund?.entityId || entityId || "";
   const entityLocked = !!entityId;
+  const correctingDistribution = correcting?.kind === "DISTRIBUTION";
+  const bankLinkLocked = correctingDistribution && correcting.data.bankTreatment !== "NO_BANK_LINK";
+  const addingBankLink = correctingDistribution && !bankLinkLocked && draft.bankTreatment === "ALREADY_IN_BALANCE";
 
   const save = useMutation({
     mutationFn: async (payload: { kind: "SETUP" | "DISTRIBUTION" | "TAX"; entryKind: "ORIGINAL" | "CORRECTION" | "REVERSAL"; supersedesId?: string; reason?: string; data: unknown }) => {
@@ -92,7 +95,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
       }
       return result;
     },
-    onSuccess: (_, submitted) => {
+    onSuccess: (saved, submitted) => {
       const prefixes = ["aif-distributions", "pms-cash-flows", "pms-real-irr", "alternatives-list", "dashboard", "family", "bank", "portfolio", "snapshot"];
       // The confirmed commit and the subsequent refresh are separate. Refresh each
       // matching read once even if its query key matches more than one prefix.
@@ -105,7 +108,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
       }
       if (submitted.kind === "TAX") setTaxDraft(blankTax());
       setSavedNotice(submitted.entryKind === "REVERSAL" ? "Reversal saved." : submitted.kind === "SETUP"
-        ? "Opening setup saved." : submitted.kind === "DISTRIBUTION" ? "Distribution saved to the ledger." : "Tax allocation saved.");
+        ? "Opening setup saved." : submitted.kind === "DISTRIBUTION"
+          ? saved.data?.bankTreatment === "NO_BANK_LINK" ? "Distribution saved to the ledger. Bank Cash was not changed."
+            : "Distribution saved to the ledger."
+          : "Tax allocation saved.");
     },
     onError: e => setError(`${errorText(e)} If the connection was interrupted, refresh records before retrying; the server may have received the request.`),
   });
@@ -238,7 +244,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
               <div className="max-h-36 space-y-1 overflow-y-auto">{active.filter(r => r.kind === "DISTRIBUTION").length ? active.filter(r => r.kind === "DISTRIBUTION").map(r => {
                 const incomeComponents = (r.data.components || []).filter((c: any) => ["INTEREST", "OTHER_INCOME", "CAPITAL_GAIN", "PREVIOUS_INCOME"].includes(c.kind)).reduce((sum: number, c: any) => sum + Number(c.amount || 0), 0);
                 const principal = (r.data.components || []).filter((c: any) => c.kind === "RETURN_OF_CAPITAL").reduce((sum: number, c: any) => sum + Number(c.amount || 0), 0);
-                return <div key={r.id} className="flex flex-wrap justify-between gap-2 rounded bg-muted/30 px-2 py-1.5 text-xs"><span>{dateLabel(r.data.receiptDate)} · {r.data.reference}</span><span className="font-mono">Net {money(r.data.netReceipt, r.data.currency)}{principalInterestPayment ? ` · principal ${money(principal, r.data.currency)}` : ""} · income components {money(incomeComponents, r.data.currency)}</span></div>;
+                return <div key={r.id} className="flex flex-wrap justify-between gap-2 rounded bg-muted/30 px-2 py-1.5 text-xs"><span>{dateLabel(r.data.receiptDate)} · {r.data.reference}{r.data.bankTreatment === "NO_BANK_LINK" && <span className="ml-2 text-muted-foreground">· No bank link</span>}</span><span className="font-mono">Net {money(r.data.netReceipt, r.data.currency)}{principalInterestPayment ? ` · principal ${money(principal, r.data.currency)}` : ""} · income components {money(incomeComponents, r.data.currency)}</span></div>;
               }) : <p className="rounded border border-dashed p-2 text-xs text-muted-foreground">No distribution cash receipts yet.</p>}</div>
             </section>
           </div>
@@ -276,33 +282,43 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           {mode === "DISTRIBUTION" && (allowNewDistributions || correcting) && <div className="space-y-4">
             <FormGrid>
               {!principalInterestPayment && <Field label="Distribution date"><Input type="date" value={draft.distributionDate} onChange={e => setD("distributionDate", e.target.value)} /></Field>}
-              <Field label="Receipt date"><Input type="date" value={draft.receiptDate} onChange={e => setDraft(d => ({ ...d, receiptDate: e.target.value, ...(principalInterestPayment ? { distributionDate: e.target.value } : {}) }))} /></Field>
+              <Field label="Receipt date"><Input type="date" readOnly={addingBankLink} value={draft.receiptDate} onChange={e => setDraft(d => ({ ...d, receiptDate: e.target.value, ...(principalInterestPayment ? { distributionDate: e.target.value } : {}) }))} /></Field>
               <Field label="Statement reference"><Input aria-required="true" value={draft.reference} onChange={e => setD("reference", e.target.value)} placeholder="Statement or bank transaction reference" /></Field>
-              <Field label="Currency"><Input maxLength={3} disabled={principalInterestPayment} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
+              <Field label="Currency"><Input maxLength={3} disabled={principalInterestPayment || correctingDistribution} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
               {!principalInterestPayment && <Field label="Classification status"><select className={controlClass} value={draft.status} onChange={e => setD("status", e.target.value)}><option value="PROVISIONAL">Provisional</option><option value="FINAL">Final</option></select></Field>}
               <Field label="Tax year"><Input value={draft.taxYear} onChange={e => setD("taxYear", e.target.value)} placeholder="FY2025-26" /></Field>
               <Field label="Tax reference"><Input value={draft.taxReference} onChange={e => setD("taxReference", e.target.value)} /></Field>
               <Field label="TDS / withholding"><Input type="number" min="0" step="0.01" value={draft.withholding} onChange={e => setD("withholding", Number(e.target.value))} /></Field>
               <Field label="Documented deductions"><Input type="number" min="0" step="0.01" value={draft.deductions} onChange={e => setD("deductions", Number(e.target.value))} /></Field>
               <Field label="Deduction evidence / description"><Input value={draft.deductionsDescription} onChange={e => setD("deductionsDescription", e.target.value)} /></Field>
-              <Field label="Net bank receipt"><Input type="number" min="0" step="0.01" value={draft.netReceipt} onChange={e => setD("netReceipt", Number(e.target.value))} /></Field>
-              <Field label="Bank account (same owner and currency)"><select className={controlClass} value={draft.bankAccountId} onChange={e => setD("bankAccountId", e.target.value)}><option value="">Select bank</option>{allowedBanks.map(b => <option key={b.id} value={b.id}>{bankAccountOptionLabel(b)}</option>)}</select></Field>
+              <Field label="Net bank receipt"><Input type="number" min="0" step="0.01" readOnly={addingBankLink} value={draft.netReceipt} onChange={e => setD("netReceipt", Number(e.target.value))} /></Field>
+              <Field label="Bank treatment"><select className={controlClass} disabled={bankLinkLocked} value={draft.bankTreatment} onChange={e => {
+                const bankTreatment = e.target.value as AifDistribution["bankTreatment"];
+                setDraft(d => ({
+                  ...d, bankTreatment, bankEvidence: "",
+                  bankAccountId: bankTreatment === "NO_BANK_LINK" ? "" : d.bankAccountId,
+                  ...(correctingDistribution && bankTreatment === "ALREADY_IN_BALANCE"
+                    ? { receiptDate: correcting.data.receiptDate, netReceipt: correcting.data.netReceipt } : {}),
+                }));
+              }}>
+                <option value="NO_BANK_LINK">Record distribution only — no bank link</option>
+                {(!correctingDistribution || draft.bankTreatment === "NEW_CREDIT") && <option value="NEW_CREDIT">Add the net receipt to bank cash</option>}
+                <option value="ALREADY_IN_BALANCE">Already included in bank balance — do not add again</option>
+              </select></Field>
+              {draft.bankTreatment !== "NO_BANK_LINK" && <Field label="Bank account (same owner and currency)"><select className={controlClass} disabled={bankLinkLocked} value={draft.bankAccountId} onChange={e => setD("bankAccountId", e.target.value)}><option value="">Select bank</option>{allowedBanks.map(b => <option key={b.id} value={b.id}>{bankAccountOptionLabel(b)}</option>)}</select></Field>}
+              {draft.bankTreatment === "ALREADY_IN_BALANCE" && <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field>}
             </FormGrid>
+            {draft.bankTreatment === "NO_BANK_LINK" && <p className="text-xs text-muted-foreground">Use the fund statement to record a paid distribution now. No bank information is needed and Bank Cash will not change. To link an existing bank credit later, open this receipt in Audit &amp; activity and choose Append correction.</p>}
+            {addingBankLink && <p className="text-xs text-muted-foreground">This adds evidence to the existing receipt. It does not change its amount or add another bank credit.</p>}
             <details className="rounded-md border p-3" data-testid="aif-advanced-distribution-options">
               <summary className="cursor-pointer text-sm font-medium">Advanced options (optional)</summary>
               <div className="pt-3"><FormGrid>
-              {!principalInterestPayment && <><Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">NEW_CREDIT — record new bank credit</option><option value="ALREADY_IN_BALANCE">ALREADY_IN_BALANCE — already included</option></select></Field>
-              <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field></>}
-              <Field label="Reuse existing recorded payout (optional)"><select className={controlClass} value={draft.existingCashFlowId || ""} onChange={e => setD("existingCashFlowId", e.target.value || null)}><option value="">Do not link</option>{cashFlows.map(c => <option key={c.id} value={c.id}>{c.date} · {c.type || "Cash flow"} · {money(c.amount, c.currency || draft.currency)} · {c.id}</option>)}</select></Field>
+              <Field label="Reuse existing recorded payout (optional)"><select className={controlClass} disabled={correctingDistribution} value={draft.existingCashFlowId || ""} onChange={e => setD("existingCashFlowId", e.target.value || null)}><option value="">Do not link</option>{cashFlows.map(c => <option key={c.id} value={c.id}>{c.date} · {c.type || "Cash flow"} · {money(c.amount, c.currency || draft.currency)} · {c.id}</option>)}</select></Field>
               <Field label="Units cancelled"><Input type="number" min="0" step="any" value={draft.cancelledUnits} onChange={e => setD("cancelledUnits", Number(e.target.value))} /></Field>
               <Field label="Specific cost per cancelled unit (optional)"><Input type="number" min="0" step="0.01" value={draft.unitCost ?? ""} onChange={e => setD("unitCost", e.target.value === "" ? null : Number(e.target.value))} /></Field>
               <Field label="Capital / cost review reason"><Input value={draft.capitalReviewReason} onChange={e => setD("capitalReviewReason", e.target.value)} /></Field>
               </FormGrid></div>
             </details>
-            {principalInterestPayment && <FormGrid>
-              <Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">Add the net receipt to bank cash</option><option value="ALREADY_IN_BALANCE">Already included in bank balance — do not add again</option></select></Field>
-              {draft.bankTreatment === "ALREADY_IN_BALANCE" && <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field>}
-            </FormGrid>}
             {savedBaseline && <p className="text-xs text-muted-foreground">Receipt date must be on or after setup baseline {savedBaseline}.</p>}
             {draft.status === "PROVISIONAL" && <Field label="Why is this distribution provisional?"><textarea className={`${controlClass} min-h-20 py-2`} value={draft.unresolvedReason} onChange={e => setD("unresolvedReason", e.target.value)} /></Field>}
             {principalInterestPayment && !correcting ? <div className="space-y-3 rounded-md border p-3" data-testid="principal-interest-breakdown">
@@ -352,9 +368,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
               </div>; })()}
             </div>}
             {draft.reference.startsWith("Example B") && !exampleBAllocation && <p role="status" className="rounded-md border border-amber-400/50 bg-amber-50 p-3 text-sm text-amber-950">This draft requires an earlier allocation reference. No recorded 200,000 tax allocation is available: use Annual tax allocation to create and save the reviewed 200,000 allocation first, then return and select it here. This draft never creates or saves that allocation automatically.</p>}
-            <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-950"><AlertTriangle className="mr-1 inline size-3.5" />A historical bank receipt dated before a later bank balance can be rejected as a new credit. If already included, choose ALREADY_IN_BALANCE and provide evidence. Link existing cash flow to reuse a payout; do not enter it twice.</p>
+            {draft.bankTreatment === "NEW_CREDIT" && <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-950"><AlertTriangle className="mr-1 inline size-3.5" />Only add a bank credit if it is not already included in the bank balance. Use “Already included” to attach evidence without adding cash.</p>}
+            {!correctingDistribution && <p className="text-xs text-muted-foreground">If this payment is already in the investment ledger, use “Reuse existing recorded payout” under Advanced options rather than entering it twice.</p>}
             <Attachment onFile={upload} busy={attachmentBusy} id={draft.attachmentId} onDownload={download} />
-            <SaveRow pending={save.isPending} onSave={() => saveRecord("DISTRIBUTION", draft)} label={correcting ? "Append correction" : principalInterestPayment ? "Save principal + interest payment" : "Save distribution"} />
+            <SaveRow pending={save.isPending} onSave={() => saveRecord("DISTRIBUTION", draft)} label={addingBankLink ? "Save bank link" : correcting ? "Append correction" : principalInterestPayment ? "Save principal + interest payment" : "Save distribution"} />
           </div>}
           {mode === "TAX" && <div className="space-y-4">
             <p className="text-sm text-muted-foreground">Record the annual tax allocation separately from distributions. A prior cash-flow reference prevents treating an already-recorded income amount as a new payout.</p>

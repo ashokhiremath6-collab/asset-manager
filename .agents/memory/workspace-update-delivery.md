@@ -21,6 +21,12 @@ In the AIF receipt workflow, a balanced draft is not a saved receipt. Show the o
 
 **How to apply:** Require a real source reference and reviewed baseline, confirm a save only on acknowledgment of the committed record for the same fund and owner, and refresh ledger reads separately without restarting or replaying the write. A receipt already included in bank cash uses the reviewed existing-bank-evidence treatment.
 
+A paid Alternatives distribution may be entered from the fund statement without bank details. Bank reconciliation can come later and must not create a second receipt or credit.
+
+**Why:** The user explicitly said linking the bank entry may not be possible at entry time and asked to record the distribution first.
+
+**How to apply:** Default new standalone distributions to investment-ledger only. If bank evidence becomes available later, attach it through an audited correction against the same receipt and a same-owner, same-currency bank account. Do not post cash or change the amount/date as part of attaching that evidence. Keep the source reference and reviewed opening setup requirements.
+
 Refresh snapshot indices, then source rows, then derived totals and returns. Exclude signed previews/reviews from automatic refresh.
 
 **Why:** Derived queries sometimes consume cached source rows rather than independent server responses. Parallel invalidation can recompute a fresh-looking total from old holdings. Refreshing a signed review can also silently replace the token the user is approving.

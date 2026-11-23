@@ -77,6 +77,28 @@ test("AIF real database: cash, audit, duplicates, prior allocation, isolation, X
       const full=calculateAlternativeXirrPct({flows:view.cashFlows as any,currentValue:1700000,currentValueDate:"2026-09-30"});
       const withoutLater=calculateAlternativeXirrPct({flows:view.cashFlows.filter(f=>f.id!==later.cashFlowId) as any,currentValue:1700000,currentValueDate:"2026-09-30"});
       assert.equal(full.xirrPct,withoutLater.xirrPct);
+      // A fund-statement receipt can be recorded without a bank account or evidence.
+      const noBank = { ...receipt, reference: "Fund statement page 3", netReceipt: 50, components: [{ kind: "INTEREST", amount: 50 }],
+        withholding: 0, bankTreatment: "NO_BANK_LINK", bankAccountId: "" };
+      const bankRows = () => tx.select({id:bankCashBalances.id}).from(bankCashBalances).where(eq(bankCashBalances.accountId,bank));
+      const beforeLink = (await bankRows()).length;
+      const unlinked = await save("DISTRIBUTION", noBank);
+      await rejected(()=>save("DISTRIBUTION",noBank),/already exists/);
+      assert.equal((await bankRows()).length, beforeLink);
+      view = await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.cashFlows.find(f=>f.id===unlinked.cashFlowId)?.amount,50);
+      const beforeLinkAmount = view.summary.netCashReceived;
+      const correction = { entryKind:"CORRECTION", supersedesId:unlinked.id, reason:"Bank statement reviewed" };
+      await rejected(()=>save("DISTRIBUTION",{...noBank,bankAccountId:bank,bankTreatment:"NEW_CREDIT"},correction),/linked-history identity/);
+      const attach = {...noBank,bankAccountId:bank,bankTreatment:"ALREADY_IN_BALANCE",bankEvidence:"Reviewed credit in bank statement"};
+      await rejected(()=>save("DISTRIBUTION",{...attach,receiptDate:"2026-02-02"},correction),/without changing the saved receipt date/);
+      await rejected(()=>save("DISTRIBUTION",{...attach,bankAccountId:randomUUID()},correction),/same owner and currency/);
+      const linked = await save("DISTRIBUTION",attach,correction);
+      assert.equal((await bankRows()).length, beforeLink);
+      view = await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.summary.netCashReceived,beforeLinkAmount);
+      assert.equal(view.cashFlows.some(f=>f.id===unlinked.cashFlowId),false);
+      assert.equal(view.cashFlows.find(f=>f.id===linked.cashFlowId)?.amount,50);
       await tx.execute(sql`GRANT SELECT ON aif_records TO bank_cash_runtime`);
       await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
       const visible = await tx.select().from(aifRecords);

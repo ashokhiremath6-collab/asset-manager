@@ -12,8 +12,8 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
     const b=r.request().postDataJSON();
     if(b.kind==="DISTRIBUTION"){
       expect(aifDistributionSchema.safeParse(b.data).success).toBe(true);
-      expect(b.data.bankTreatment).toBe("NEW_CREDIT");
-      expect(b.data.bankEvidence).toBe("");
+      expect(b.data.bankTreatment).toBe(b.entryKind === "CORRECTION" ? "ALREADY_IN_BALANCE" : "NO_BANK_LINK");
+      expect(b.data.bankEvidence).toBe(b.entryKind === "CORRECTION" ? "Reviewed statement, page 2" : "");
       expect(b.data.existingCashFlowId).toBeNull();
       expect(b.data.cancelledUnits).toBe(0);
       expect(b.data.unitCost).toBeNull();
@@ -38,7 +38,10 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   await expect(page.locator('input[value="40000"]')).toBeVisible();
   expect(await page.locator("select").evaluateAll(nodes=>nodes.some(n=>(n as HTMLSelectElement).value==="RETURN_OF_CAPITAL"))).toBe(true);
   const beforeReads=reads;
-  await page.locator('select').filter({has:page.locator('option[value="test-bank"]')}).selectOption("test-bank");
+  const bankTreatment = page.getByRole("combobox", { name: "Bank treatment", exact: true });
+  const bankAccount = page.getByRole("combobox", { name: "Bank account (same owner and currency)", exact: true });
+  await expect(bankTreatment).toHaveValue("NO_BANK_LINK");
+  await expect(bankAccount).toHaveCount(0);
   await expect(advanced).not.toHaveAttribute("open", "");
   const reference = page.getByLabel("Statement reference", { exact: true });
   await reference.fill(" ");
@@ -47,13 +50,27 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   expect(records).toHaveLength(1);
   await reference.fill("Verified receipt ref");
   await expect(page.getByText("Amount check only — this draft is not saved", { exact: true })).toBeVisible();
-  await expect(page.getByText("Distribution saved to the ledger.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Distribution saved to the ledger/)).toHaveCount(0);
   await page.screenshot({path:"/tmp/aif-form-verification.png",fullPage:true});
   await page.getByRole("button",{name:"Save distribution",exact:true}).click();
-  await expect(page.getByText("Distribution saved to the ledger.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Distribution saved to the ledger. Bank Cash was not changed.", { exact: true })).toBeVisible();
   await expect.poll(()=>records.length).toBe(2);
   await expect.poll(()=>reads).toBeGreaterThan(beforeReads);
   expect(reads).toBeGreaterThan(0);
+  await expect(page.getByText("· No bank link", { exact: true })).toBeVisible();
+  const audit = page.locator("details").filter({ has: page.getByLabel("Actions for saved-1", { exact: true }) }).first();
+  await audit.locator(":scope > summary").click();
+  await page.getByLabel("Actions for saved-1", { exact: true }).click();
+  await page.getByRole("button", { name: "Append correction", exact: true }).click();
+  await bankTreatment.selectOption("ALREADY_IN_BALANCE");
+  await bankAccount.selectOption("test-bank");
+  await page.getByLabel("Existing bank credit / balance evidence", { exact: true }).fill("Reviewed statement, page 2");
+  await page.getByLabel("Reason for correction", { exact: true }).fill("Bank credit now reviewed");
+  await expect(page.getByLabel("Net bank receipt", { exact: true })).not.toBeEditable();
+  await page.getByRole("button", { name: "Save bank link", exact: true }).click();
+  await expect.poll(() => records.length).toBe(3);
+  expect(records[2].supersedesId).toBe("saved-1");
+  await expect(page.getByText("· No bank link", { exact: true })).toHaveCount(0);
 });
 
 test("missing opening setup blocks submission and retains the distribution draft", async ({ page }) => {

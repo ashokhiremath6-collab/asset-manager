@@ -18,7 +18,7 @@ export const aifDistributionSchema = z.object({
   taxYear: z.string().max(30).default(""), taxReference: z.string().max(150).default(""),
   unresolvedReason: z.string().max(1000).default(""), cancelledUnits: z.number().finite().nonnegative(),
   unitCost: money.nullable().default(null), capitalReviewReason: z.string().max(1000).default(""),
-  bankAccountId: z.string().min(1, "Select the bank account that received the payment."), bankTreatment: z.enum(["NEW_CREDIT", "ALREADY_IN_BALANCE"]),
+  bankAccountId: z.string().trim().default(""), bankTreatment: z.enum(["NO_BANK_LINK", "NEW_CREDIT", "ALREADY_IN_BALANCE"]).default("NO_BANK_LINK"),
   bankEvidence: z.string().max(500).default(""), existingCashFlowId: z.string().nullable().default(null),
   attachmentId: z.string().nullable().default(null),
 }).superRefine((v, ctx) => {
@@ -26,7 +26,12 @@ export const aifDistributionSchema = z.object({
   if (v.status === "FINAL" && (rec.difference !== 0 || !v.components.length || v.components.some(c => c.kind === "UNCLEAR"))) ctx.addIssue({ code: "custom", message: "Final entries require a complete, classified and reconciled breakdown" });
   if (v.status === "PROVISIONAL" && !v.unresolvedReason.trim()) ctx.addIssue({ code: "custom", message: "Give a reason for the provisional breakdown", path: ["unresolvedReason"] });
   if (v.deductions > 0 && !v.deductionsDescription.trim()) ctx.addIssue({ code: "custom", message: "Describe documented deductions" });
-  if (v.bankTreatment === "ALREADY_IN_BALANCE" && !v.bankEvidence.trim()) ctx.addIssue({ code: "custom", message: "Reference the existing bank credit/balance evidence" });
+  if (v.bankTreatment === "NO_BANK_LINK") {
+    if (v.bankAccountId || v.bankEvidence.trim()) ctx.addIssue({ code: "custom", message: "Remove the bank details to record this distribution without a bank link.", path: ["bankAccountId"] });
+  } else {
+    if (!v.bankAccountId) ctx.addIssue({ code: "custom", message: "Select the bank account that received the payment.", path: ["bankAccountId"] });
+    if (v.bankTreatment === "ALREADY_IN_BALANCE" && !v.bankEvidence.trim()) ctx.addIssue({ code: "custom", message: "Reference the existing bank credit/balance evidence", path: ["bankEvidence"] });
+  }
 });
 export const aifSetupSchema = z.object({
   baselineDate: date, commitment: money, capitalPaid: money, capitalReturned: money,

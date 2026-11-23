@@ -74,7 +74,15 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
   const identity = kind === "SETUP" ? "setup" : kind === "TAX" ? `${data.taxYear}:${data.reference.trim().toUpperCase()}:${data.character}` :
     `${data.reference.trim().toUpperCase()}:${data.receiptDate}`;
   if (entryKind === "ORIGINAL" && rows.some(r => r.kind === kind && r.identity === identity && r.entryKind === "ORIGINAL")) fail("This payment/reference already exists. Review and correct the existing entry.", 409);
-  if (previous && kind === "DISTRIBUTION" && ["currency", "bankAccountId", "bankTreatment", "existingCashFlowId"].some(key => previous.data[key] !== data[key])) fail("Bank, currency and linked-history identity cannot change in place. Reverse and record a reviewed replacement.");
+  if (previous && kind === "DISTRIBUTION") {
+    const addingBankEvidence = entryKind === "CORRECTION" && previous.data.bankTreatment === "NO_BANK_LINK" && data.bankTreatment === "ALREADY_IN_BALANCE";
+    const locked = addingBankEvidence ? ["currency", "existingCashFlowId", "receiptDate", "netReceipt"] : ["currency", "bankAccountId", "bankTreatment", "existingCashFlowId"];
+    if (locked.some(key => previous.data[key] !== data[key])) {
+      fail(addingBankEvidence ? "Link the existing bank credit without changing the saved receipt date, amount, currency or investment payout."
+        : "Bank, currency and linked-history identity cannot change in place. Reverse and record a reviewed replacement.");
+    }
+    if (addingBankEvidence && !previous.cashFlowId) fail("The original investment payout could not be found. Review the ledger before linking bank evidence.", 409);
+  }
   if (data.attachmentId) {
     const [a] = await tx.select({ id: aifAttachments.id }).from(aifAttachments).where(and(eq(aifAttachments.id, data.attachmentId), eq(aifAttachments.tenantId, tenant), eq(aifAttachments.entityId, entity), eq(aifAttachments.portfolioId, portfolio)));
     if (!a) fail("Attachment does not belong to this owner/investment", 404);
@@ -112,21 +120,23 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
     const oldNet = previous && previous.entryKind !== "REVERSAL" ? previous.data.netReceipt : 0;
     const newNet = entryKind === "REVERSAL" ? 0 : data.netReceipt;
     const delta = (cents(newNet) - cents(oldNet)) / 100;
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`bank:${tenant}:${data.bankAccountId}`},0))`);
-    await bankRole(tx, async () => {
-      const [bank] = await tx.select().from(bankCashAccounts).where(and(eq(bankCashAccounts.id, data.bankAccountId), eq(bankCashAccounts.tenantId, tenant), eq(bankCashAccounts.entityId, entity)));
-      if (!bank || bank.currency !== data.currency || bank.reclassifiedAt) fail("Bank account must belong to the same owner and currency");
-      if (data.bankTreatment === "NEW_CREDIT" && delta) {
-        const [latest] = await tx.select().from(bankCashBalances).where(and(eq(bankCashBalances.tenantId, tenant), eq(bankCashBalances.accountId, bank.id))).orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt)).limit(1);
-        if (!latest) fail("Record an opening bank balance before adding a receipt");
-        if (!previous && data.receiptDate < latest.balanceDate) fail("A later bank balance already exists. If it includes this receipt, select Already in balance and reference its evidence; otherwise reconcile the bank first.");
-        const balance = Number(latest.latestBalance) + delta;
-        if (balance < 0) fail("This reversal/correction would make bank cash negative; review the bank evidence");
-        await tx.insert(bankCashBalances).values({ tenantId: tenant, accountId: bank.id,
-          balanceDate: latest.balanceDate > data.receiptDate ? latest.balanceDate : data.receiptDate,
-          latestBalance: balance.toFixed(2), source: "aif_distribution", statementHash: `aif:${id}`, createdAt: sql`clock_timestamp()` });
-      }
-    });
+    if (data.bankTreatment !== "NO_BANK_LINK") {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`bank:${tenant}:${data.bankAccountId}`},0))`);
+      await bankRole(tx, async () => {
+        const [bank] = await tx.select().from(bankCashAccounts).where(and(eq(bankCashAccounts.id, data.bankAccountId), eq(bankCashAccounts.tenantId, tenant), eq(bankCashAccounts.entityId, entity)));
+        if (!bank || bank.currency !== data.currency || bank.reclassifiedAt) fail("Bank account must belong to the same owner and currency");
+        if (data.bankTreatment === "NEW_CREDIT" && delta) {
+          const [latest] = await tx.select().from(bankCashBalances).where(and(eq(bankCashBalances.tenantId, tenant), eq(bankCashBalances.accountId, bank.id))).orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt)).limit(1);
+          if (!latest) fail("Record an opening bank balance before adding a receipt");
+          if (!previous && data.receiptDate < latest.balanceDate) fail("A later bank balance already exists. If it includes this receipt, select Already in balance and reference its evidence; otherwise reconcile the bank first.");
+          const balance = Number(latest.latestBalance) + delta;
+          if (balance < 0) fail("This reversal/correction would make bank cash negative; review the bank evidence");
+          await tx.insert(bankCashBalances).values({ tenantId: tenant, accountId: bank.id,
+            balanceDate: latest.balanceDate > data.receiptDate ? latest.balanceDate : data.receiptDate,
+            latestBalance: balance.toFixed(2), source: "aif_distribution", statementHash: `aif:${id}`, createdAt: sql`clock_timestamp()` });
+        }
+      });
+    }
     let flowParent = previous?.cashFlowId || data.existingCashFlowId;
     let sourceFlow: any = null;
     if (flowParent) {
@@ -145,7 +155,7 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
       type: "DISTRIBUTION", sourceType: "MANUAL", entryKind: entryKind === "REVERSAL" ? "REVERSAL" : flowParent ? "CORRECTION" : "ORIGINAL",
       supersedesId: flowParent, grossAmount: reconciliation(data as AifDistribution).gross || null, withholdingTax: data.withholding,
       evidenceIdentity: `aif:${id}`, evidenceReference: data.reference,
-      evidenceMetadata: { aifRecordId: id, status: data.status, components: data.components, grossVersusNet: "XIRR uses actual net bank receipt; gross components are separate accounting evidence." },
+      evidenceMetadata: { aifRecordId: id, status: data.status, components: data.components, grossVersusNet: "XIRR uses the recorded net receipt; gross components and bank reconciliation are separate evidence." },
       description: `AIF ${data.status.toLowerCase()} receipt: ${data.reference}`,
     }).returning();
     candidate.cashFlowId = flow.id;
