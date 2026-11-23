@@ -108,8 +108,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   const [sortKey, setSortKey] = useState<SortKey>("entityName");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
-  // View mode: chevron (grouped sections) is default; flat is the classic table
-  const [viewMode, setViewMode] = useState<"chevron" | "flat" | "fund-statement">("chevron");
+  const [viewMode, setViewMode] = useState<"chevron" | "flat" | "fund-statement">(isArt ? "chevron" : "fund-statement");
   const showFundStatement = !isArt && viewMode === "fund-statement";
 
   // Delete confirm
@@ -196,9 +195,10 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   };
 
   // Data
-  const { data: altList, isLoading } = useQuery<AltItem[]>({
+  const standardList = useQuery<AltItem[]>({
     queryKey: ["alternatives-list"],
     queryFn: () => loadAlternativesList(),
+    enabled: !showFundStatement,
     staleTime: 60000,
     select: rows => selectAlternativeSection(rows, section),
   });
@@ -209,6 +209,9 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
     staleTime: 60000,
     select: rows => selectAlternativeSection(rows, "alternatives"),
   });
+  const activeList = showFundStatement ? fundStatement : standardList;
+  const altList = activeList.data ?? (showFundStatement ? standardList.data : isArt ? undefined : fundStatement.data);
+  const isLoading = activeList.isLoading && (showFundStatement || !altList);
 
   const { data: entities } = useQuery({
     queryKey: ["entities"],
@@ -228,9 +231,8 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   }, [altList]);
 
   // Filter + sort
-  const listRows = (showFundStatement ? fundStatement.data : null) ?? altList;
   const filtered = useMemo(() => {
-    let rows = (listRows || []).filter(p => globalEntityFilter.matchesName(p.entityName));
+    let rows = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
     if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
     if (fundSearch.trim()) {
       const q = fundSearch.trim().toLowerCase();
@@ -254,7 +256,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
       if (primary === 0 && sortKey === "entityName") return cmp(a, b, "name", "asc");
       return primary;
     });
-  }, [listRows, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
+  }, [altList, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
 
   const groupXirr = Object.fromEntries(
     Array.from(new Set(filtered.map(alt => alt.category || "Other"))).map(category => [
@@ -518,8 +520,9 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
       {!isLoading && globalBase.length > 0 && <ValuationCoverageNotice coverage={valuationCoverage} />}
 
       {/* Filter bar */}
-      {(altList?.length ?? 0) > 0 && (
+      {(!isArt || (altList?.length ?? 0) > 0) && (
         <div className="flex flex-wrap items-center gap-3">
+          {!!altList?.length && <>
           <div className="flex flex-wrap gap-1.5">
             <button
               onClick={() => setEntityFilter("all")}
@@ -563,9 +566,10 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
               >×</button>
             )}
           </div>
+          </>}
 
           {/* View toggle */}
-          <div className="flex rounded-md border border-border overflow-hidden">
+          <div className={cn("flex rounded-md border border-border overflow-hidden", !altList?.length && "ml-auto")}>
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("chevron")}
@@ -601,14 +605,14 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         Statement-reported returns are labelled separately on each holding, never substituted for calculated XIRR.
         Purchase values come from saved statements; unrealized gains exclude payouts.
       </p>
-      {showFundStatement && fundStatement.isError ? (
+      {activeList.isError && (showFundStatement || !altList) ? (
         <Card>
           <CardContent className="flex items-center gap-3 p-4" role="alert">
-            <p className="text-sm">Could not load the Fund Statement.</p>
-            <Button size="sm" variant="outline" onClick={() => void fundStatement.refetch()}>Retry</Button>
+            <p className="text-sm">{showFundStatement ? "Could not load the Fund Statement." : "Could not load investments."}</p>
+            <Button size="sm" variant="outline" onClick={() => void activeList.refetch()}>Retry</Button>
           </CardContent>
         </Card>
-      ) : isLoading || (showFundStatement && fundStatement.isLoading) ? (
+      ) : isLoading ? (
         <Card>
           <CardContent className="p-0">
             {[...Array(4)].map((_, i) => (
@@ -696,7 +700,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
       ) : (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto md:overflow-x-visible">
+            <div className="overflow-x-auto" role="region" tabIndex={0} aria-label="Detailed holdings — scroll horizontally for more columns">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 z-20 bg-card">
                   <tr className="border-b border-border/60">

@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatAssetDate } from "@shared/asset-date";
+import { Button } from "@/components/ui/button";
 
 export type AlternativeFundStatement = {
   asOfDate: string | null;
@@ -40,6 +43,30 @@ export function AlternativesFundStatement({ investments }: {
     statement?: AlternativeFundStatement | null;
   }[];
 }) {
+  const tableScroll = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = tableScroll.current;
+    if (!el) return;
+    const update = () => setEdges({
+      left: el.scrollLeft > 1,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+    });
+    const resize = new ResizeObserver(update);
+    resize.observe(el);
+    if (el.firstElementChild) resize.observe(el.firstElementChild);
+    el.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      resize.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, []);
+  const scroll = (direction: -1 | 1) => {
+    const el = tableScroll.current;
+    if (el) el.scrollBy({ left: direction * Math.max(120, Math.floor(el.clientWidth * 0.75)) });
+  };
+
   return (
     <section className="rounded-lg border border-border bg-card" aria-labelledby="alt-statement-title">
       <div className="space-y-1 px-4 py-3">
@@ -49,9 +76,22 @@ export function AlternativesFundStatement({ investments }: {
           {" "}Capital figures use the reviewed opening record and recorded movements; XIRR is the calculated net return.
           {" "}A dash means not recorded or not reliably calculable, not zero.
         </p>
-        <p className="text-xs text-muted-foreground">Scroll horizontally to see all 19 columns.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <p className="text-xs text-muted-foreground">Use the arrows to see all 19 columns.</p>
+          <div className="flex gap-2" aria-label="Fund Statement scroll controls" role="group">
+            <Button type="button" variant="outline" size="sm" disabled={!edges.left}
+              aria-controls="alt-statement-table-scroll" onClick={() => scroll(-1)}>
+              <ChevronLeft aria-hidden="true" /> Scroll left
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!edges.right}
+              aria-controls="alt-statement-table-scroll" onClick={() => scroll(1)}>
+              Scroll right <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
       </div>
-      <div className="overflow-x-auto border-t border-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+      <div ref={tableScroll} id="alt-statement-table-scroll"
+        className="overflow-x-auto border-t border-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
         tabIndex={0} role="region" aria-label="Fund Statement — scroll horizontally for more columns">
         <table className="w-full border-collapse text-sm" aria-labelledby="alt-statement-title" aria-describedby="alt-statement-basis">
           <thead className="bg-muted/70">

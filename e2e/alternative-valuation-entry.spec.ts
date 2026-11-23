@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
   await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
-  await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: [{
+  await page.route(/\/api\/portfolios\/alternatives-list(?:\?view=fund-statement)?$/, route => route.fulfill({ json: [{
     id: "test-alt", name: "Test Yield Fund", type: "ALTERNATIVES", entityName: "Test Owner",
     currency: "INR", latestValue: 110000, purchaseValue: 100000, holdingsCount: 1,
   }] }));

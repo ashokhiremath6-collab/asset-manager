@@ -63,6 +63,7 @@ test("Alternatives has one menu entry and no Payment or holding-detail shortcut"
     performance: { calculationStatus: "incomplete", calculatedPostTaxXirr: null },
   }] }));
   await page.goto("/alternatives-performance-test.html");
+  await page.getByRole("button", { name: "Sections", exact: true }).click();
   await page.getByTestId("row-alt-holding-single-route-fund").click();
   await expect(page.getByTestId("dialog-holding-detail").getByRole("button", { name: "Enter transaction history", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");

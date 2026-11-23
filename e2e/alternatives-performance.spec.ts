@@ -1,4 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function openSections(page: Page) {
+  await page.getByRole("button", { name: "Sections", exact: true }).click();
+}
 
 test("Fund Statement follows the spreadsheet and existing filters without filling gaps with zero", async ({ page }) => {
   const rows = ["First owner", "Second owner"].map((entityName, i) => ({
@@ -15,7 +19,7 @@ test("Fund Statement follows the spreadsheet and existing filters without fillin
   await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
   await page.route(/\/api\/portfolios\/alternatives-list(?:\?view=fund-statement)?$/, route => route.fulfill({ json: rows }));
   await page.goto("/alternatives-performance-test.html");
-  await page.getByRole("button", { name: "Fund Statement", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Fund Statement", exact: true })).toHaveAttribute("aria-pressed", "true");
   const table = page.getByRole("table", { name: "Fund Statement", exact: true });
   await expect(table.getByRole("columnheader")).toHaveText([
     "S.No.", /Fund \/ Scheme Name/, "Category", "Investment Date", "Capital Committed", "Capital Called",
@@ -38,9 +42,31 @@ test("Fund Statement follows the spreadsheet and existing filters without fillin
   await page.setViewportSize({ width: 390, height: 844 });
   const scrollRegion = page.getByRole("region", { name: /Fund Statement — scroll horizontally/ });
   expect(await scrollRegion.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
-  await page.getByRole("button", { name: "Sections", exact: true }).click();
+  await page.getByRole("button", { name: "Scroll right", exact: true }).click();
+  await expect.poll(() => scrollRegion.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Scroll left", exact: true }).click();
+  await expect.poll(() => scrollRegion.evaluate(el => el.scrollLeft)).toBe(0);
+  await page.getByRole("button", { name: "Detailed", exact: true }).click();
+  const detailScroll = page.getByRole("region", { name: /Detailed holdings — scroll horizontally/ });
+  await detailScroll.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => detailScroll.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await openSections(page);
   await expect(table).toHaveCount(0);
   await expect(page.getByTestId("row-alt-holding-statement-0")).toBeVisible();
+});
+
+test("Sections remains accessible when Fund Statement cannot load on entry", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route(/\/api\/portfolios\/alternatives-list\?view=fund-statement$/, route => route.fulfill({ status: 503 }));
+  await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: [{
+    id: "still-available", name: "Existing holding", category: "Other", currency: "INR", latestValue: 100,
+  }] }));
+  await page.goto("/alternatives-performance-test.html");
+  await expect(page.getByText("Could not load the Fund Statement.", { exact: true })).toBeVisible();
+  await openSections(page);
+  await expect(page.getByTestId("row-alt-holding-still-available")).toBeVisible();
 });
 
 test("each alternative clearly identifies its holder before return notes, including unassigned entries", async ({ page }) => {
@@ -54,6 +80,7 @@ test("each alternative clearly identifies its holder before return notes, includ
       rateUnit: "fraction", historyReviewNote: "Recorded history only." },
   })) }));
   await page.goto("/alternatives-performance-test.html");
+  await openSections(page);
   for (const [index, owner] of owners.entries()) {
     const row = page.getByTestId(`row-alt-holding-holder-${index}`);
     const holder = row.getByTestId(`text-alt-holder-holder-${index}`);
@@ -90,6 +117,7 @@ test("only calculated net XIRRs appear; combined/category rates are not averages
     },
   })) }));
   await page.goto("/alternatives-performance-test.html");
+  await openSections(page);
   await expect(page.getByTestId("text-alternatives-blended-xirr")).toHaveText("50.00%");
   await expect(page.getByTestId("row-alt-group-Invits")).toContainText("50.00%");
   await expect(page.getByTestId("row-alt-holding-alt-0").getByRole("cell").nth(1)).toHaveText("100.00%");
@@ -97,6 +125,7 @@ test("only calculated net XIRRs appear; combined/category rates are not averages
   await expect(page.getByTestId("text-alternative-irr-alt-0")).toHaveText("100.0%");
   missing = true;
   await page.reload();
+  await openSections(page);
   await expect(page.getByTestId("text-alternatives-blended-xirr")).toHaveText("Unavailable");
   await expect(page.getByText(/1 of 2 investments have usable/)).toBeVisible();
   await page.getByRole("button", { name: "Sections", exact: true }).click();
@@ -119,6 +148,7 @@ test("saved purchases and reported XIRR remain visible without an opening cash-f
     },
   }] }));
   await page.goto("/alternatives-performance-test.html");
+  await openSections(page);
   const row = page.getByTestId("row-alt-holding-saved-alt");
   await expect(row).toContainText("Statement-reported XIRR: 8.75%");
   await expect(row.getByRole("cell").nth(1)).toHaveText("—");
@@ -147,6 +177,7 @@ test("annualized yield is labelled separately and entered payment dates are acce
     },
   }] }));
   await page.goto("/alternatives-performance-test.html");
+  await openSections(page);
   const row = page.getByTestId("row-alt-holding-review-alt");
   await expect(row).toContainText("Statement-reported annualized yield: 34.00%");
   await expect(row).toContainText("Calculated XIRR: based on recorded cash flows and entered dates.");
