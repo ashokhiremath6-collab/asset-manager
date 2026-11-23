@@ -15,6 +15,12 @@ Treat post-save notification as advisory metadata, never as the financial transa
 
 **How to apply:** Preserve existing transaction boundaries and audited confirmations. Notification failure after commit must not turn into a retryable write failure. Refresh reads only; never automatically repeat writes. Resolve notification scope from authenticated membership, not a supplied tenant ID. Fence cached aggregates with the revision captured before loading their source data.
 
+In the AIF receipt workflow, a balanced draft is not a saved receipt. Show the opening setup requirement before submission and preserve the receipt draft while setup is reviewed.
+
+**Why:** Staff interpreted the green reconciliation as a successful save and retried; the opening baseline was missing and no receipt existed in either ledger.
+
+**How to apply:** Require a real source reference and reviewed baseline, confirm a save only on acknowledgment of the committed record for the same fund and owner, and refresh ledger reads separately without restarting or replaying the write. A receipt already included in bank cash uses the reviewed existing-bank-evidence treatment.
+
 Refresh snapshot indices, then source rows, then derived totals and returns. Exclude signed previews/reviews from automatic refresh.
 
 **Why:** Derived queries sometimes consume cached source rows rather than independent server responses. Parallel invalidation can recompute a fresh-looking total from old holdings. Refreshing a signed review can also silently replace the token the user is approving.

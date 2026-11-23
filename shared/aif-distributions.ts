@@ -11,14 +11,14 @@ export const aifComponentSchema = z.object({
   if (c.kind === "PREVIOUS_INCOME" && !c.allocationId) ctx.addIssue({ code: "custom", message: "Select the earlier allocation; do not record new income", path: ["allocationId"] });
 });
 export const aifDistributionSchema = z.object({
-  distributionDate: date, receiptDate: date, reference: z.string().trim().min(1).max(150),
+  distributionDate: date, receiptDate: date, reference: z.string().trim().min(1, "Enter the statement or bank transaction reference.").max(150, "Keep the statement reference to 150 characters or fewer."),
   currency: z.string().regex(/^[A-Z]{3}$/), status: z.enum(["FINAL", "PROVISIONAL"]),
   components: z.array(aifComponentSchema).max(30), withholding: money, deductions: money,
   deductionsDescription: z.string().max(500).default(""), netReceipt: money.refine(n => n > 0),
   taxYear: z.string().max(30).default(""), taxReference: z.string().max(150).default(""),
   unresolvedReason: z.string().max(1000).default(""), cancelledUnits: z.number().finite().nonnegative(),
   unitCost: money.nullable().default(null), capitalReviewReason: z.string().max(1000).default(""),
-  bankAccountId: z.string().min(1), bankTreatment: z.enum(["NEW_CREDIT", "ALREADY_IN_BALANCE"]),
+  bankAccountId: z.string().min(1, "Select the bank account that received the payment."), bankTreatment: z.enum(["NEW_CREDIT", "ALREADY_IN_BALANCE"]),
   bankEvidence: z.string().max(500).default(""), existingCashFlowId: z.string().nullable().default(null),
   attachmentId: z.string().nullable().default(null),
 }).superRefine((v, ctx) => {

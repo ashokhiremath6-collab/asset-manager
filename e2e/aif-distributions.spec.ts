@@ -40,9 +40,40 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   const beforeReads=reads;
   await page.locator('select').filter({has:page.locator('option[value="test-bank"]')}).selectOption("test-bank");
   await expect(advanced).not.toHaveAttribute("open", "");
+  const reference = page.getByLabel("Statement reference", { exact: true });
+  await reference.fill(" ");
+  await page.getByRole("button", { name: "Save distribution", exact: true }).click();
+  await expect(page.getByText("Enter the statement or bank transaction reference.", { exact: true })).toBeVisible();
+  expect(records).toHaveLength(1);
+  await reference.fill("Verified receipt ref");
+  await expect(page.getByText("Amount check only — this draft is not saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Distribution saved to the ledger.", { exact: true })).toHaveCount(0);
   await page.screenshot({path:"/tmp/aif-form-verification.png",fullPage:true});
   await page.getByRole("button",{name:"Save distribution",exact:true}).click();
+  await expect(page.getByText("Distribution saved to the ledger.", { exact: true })).toBeVisible();
   await expect.poll(()=>records.length).toBe(2);
   await expect.poll(()=>reads).toBeGreaterThan(beforeReads);
   expect(reads).toBeGreaterThan(0);
+});
+
+test("missing opening setup blocks submission and retains the distribution draft", async ({ page }) => {
+  let writes = 0;
+  await page.route("**/api/aif/options", r => r.fulfill({ json: {
+    writeReady: true, entities: [{ id: "test-owner", name: "Synthetic owner" }],
+    portfolios: [{ id: "test-fund", name: "Synthetic AIF", entityId: "test-owner", currency: "INR" }],
+    bankAccounts: [],
+  } }));
+  await page.route("**/api/aif/test-fund?*", r => r.fulfill({ json: { records: [], cashFlows: [], nav: null } }));
+  await page.route("**/api/aif/test-fund/records", r => { writes++; return r.fulfill({ status: 400 }); });
+  await page.goto("/aif-distribution-test.html");
+  const reference = page.getByLabel("Statement reference", { exact: true });
+  await reference.fill("Unsaved receipt");
+  await expect(page.getByText(/Opening setup is required/)).toBeVisible();
+  await page.getByRole("button", { name: "Save distribution", exact: true }).click();
+  await expect(page.getByText(/Save the reviewed opening setup/)).toBeVisible();
+  expect(writes).toBe(0);
+  await page.getByRole("button", { name: "Open setup", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save setup record", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Record distribution", exact: true }).click();
+  await expect(reference).toHaveValue("Unsaved receipt");
 });

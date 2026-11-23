@@ -53,6 +53,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const [filter, setFilter] = useState({ entity: "", fund: "", from: "", to: "", component: "", status: "" });
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [error, setError] = useState("");
+  const [savedNotice, setSavedNotice] = useState("");
 
   const optionsQuery = useQuery<Options>({
     queryKey: ["aif-options"],
@@ -61,7 +62,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const options = optionsQuery.data;
   const availablePortfolios = (options?.portfolios || []).filter(p => !entityId || p.id === portfolioId || p.entityId === entityId);
   const effectiveEntity = entityId || owner;
-  const selectedFund = options?.portfolios.find(p => p.id === fund);
+  const selectedFund = options?.portfolios?.find(p => p.id === fund);
   const dataQuery = useQuery<Payload>({
     queryKey: ["aif-distributions", fund, effectiveEntity],
     queryFn: async () => (await apiRequest("GET", `/api/aif/${encodeURIComponent(fund)}${effectiveEntity ? `?entityId=${encodeURIComponent(effectiveEntity)}` : ""}`)).json(),
@@ -74,6 +75,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const allocations = useMemo(() => active.filter(r => r.kind === "TAX"), [active]);
   const exampleBAllocation = allocations.find(a => Number(a.data.income) === 200000);
   const savedBaseline = active.find(r => r.kind === "SETUP")?.data?.baselineDate as string | undefined;
+  const needsSetup = !!effectiveEntity && !!fund && dataQuery.isSuccess && !savedBaseline;
   useEffect(() => {
     if (principalInterestPayment && dataQuery.isSuccess && !savedBaseline && !correcting) setMode("SETUP");
   }, [principalInterestPayment, dataQuery.isSuccess, savedBaseline, correcting]);
@@ -81,21 +83,29 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const selectedFundEntity = selectedFund?.entityId || entityId || "";
   const entityLocked = !!entityId;
 
-  const invalidate = async (pid: string) => {
-    const prefixes = ["aif-distributions", "pms-cash-flows", "pms-real-irr", "alternatives-list", "dashboard", "family", "bank", "portfolio", "snapshot"];
-    await Promise.all(prefixes.map(key => qc.invalidateQueries({ predicate: q => String(q.queryKey?.[0] || "").toLowerCase().includes(key) })));
-    await qc.invalidateQueries({ queryKey: ["aif-distributions", pid] });
-  };
   const save = useMutation({
     mutationFn: async (payload: { kind: "SETUP" | "DISTRIBUTION" | "TAX"; entryKind: "ORIGINAL" | "CORRECTION" | "REVERSAL"; supersedesId?: string; reason?: string; data: unknown }) => {
       const body = { entityId: effectiveEntity, ...payload };
-      return (await apiRequest("POST", `/api/aif/${encodeURIComponent(fund)}/records`, body)).json();
+      const result: AifRecord = await (await apiRequest("POST", `/api/aif/${encodeURIComponent(fund)}/records`, body)).json();
+      if (!result?.id || result.kind !== payload.kind || result.portfolioId !== fund || result.entityId !== effectiveEntity) {
+        throw new Error("The server did not confirm the save.");
+      }
+      return result;
     },
-    onSuccess: async () => {
-      await invalidate(fund);
+    onSuccess: (_, submitted) => {
+      const prefixes = ["aif-distributions", "pms-cash-flows", "pms-real-irr", "alternatives-list", "dashboard", "family", "bank", "portfolio", "snapshot"];
+      // The confirmed commit and the subsequent refresh are separate. Refresh each
+      // matching read once even if its query key matches more than one prefix.
+      void qc.invalidateQueries({ predicate: q => prefixes.some(key => String(q.queryKey?.[0] || "").toLowerCase().includes(key)) });
       setCorrecting(null); setReason(""); setError("");
-      setDraft(newDistribution()); setDraftSetup(blankSetup()); setTaxDraft(blankTax());
-      setMode(allowNewDistributions ? "DISTRIBUTION" : "TAX");
+      if (submitted.kind === "DISTRIBUTION") setDraft(newDistribution());
+      if (submitted.kind === "SETUP") {
+        setDraftSetup(blankSetup());
+        if (submitted.entryKind !== "REVERSAL") setMode(allowNewDistributions ? "DISTRIBUTION" : "TAX");
+      }
+      if (submitted.kind === "TAX") setTaxDraft(blankTax());
+      setSavedNotice(submitted.entryKind === "REVERSAL" ? "Reversal saved." : submitted.kind === "SETUP"
+        ? "Opening setup saved." : submitted.kind === "DISTRIBUTION" ? "Distribution saved to the ledger." : "Tax allocation saved.");
     },
     onError: e => setError(`${errorText(e)} If the connection was interrupted, refresh records before retrying; the server may have received the request.`),
   });
@@ -109,8 +119,13 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
       setError("Use Alternatives → Transaction history to record a new distribution.");
       return;
     }
-    setError("");
+    setError(""); setSavedNotice("");
     if (!effectiveEntity) { setError("Select the reviewed holding owner before saving."); return; }
+    if (!dataQuery.isSuccess) { setError("Load the fund’s ledger before saving. Use Retry if it could not be loaded."); return; }
+    if (kind !== "SETUP" && needsSetup) {
+      setError("Save the reviewed opening setup for this fund first. Your distribution draft will be kept while you complete setup.");
+      return;
+    }
     try {
       const schema = kind === "SETUP" ? aifSetupSchema : kind === "DISTRIBUTION" ? aifDistributionSchema : aifTaxSchema;
       if (kind === "DISTRIBUTION" && savedBaseline && (data as AifDistribution).receiptDate < savedBaseline) {
@@ -130,6 +145,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const reversal = (record: AifRecord) => {
     const why = window.prompt("Reason for reversal. The original remains in the audit history:");
     if (!why?.trim()) return;
+    setSavedNotice(""); setError("");
     save.mutate({ kind: record.kind, entryKind: "REVERSAL", supersedesId: record.id, reason: why.trim(), data: {} });
   };
 
@@ -229,8 +245,8 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           {!!summary.unclassified?.length && <div className="rounded-md border border-amber-400/50 bg-amber-50/70 p-3 text-sm text-amber-950"><p className="font-semibold">{summary.unclassified.length} item{summary.unclassified.length === 1 ? "" : "s"} need classification</p><p className="mt-1 text-xs">Provisional or unclear receipts stay in this queue until a reviewed correction is recorded.</p></div>}
           {(allowNewRecords || correcting) && <>
           <div className="grid gap-3 rounded-md border bg-card p-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1"><Label htmlFor="aif-fund">Fund</Label><select id="aif-fund" disabled={lockFundSelection} className={controlClass} value={fund} onChange={e => { setFund(e.target.value); const p = options?.portfolios.find(x => x.id === e.target.value); if (!entityId) setOwner(p?.entityId || ""); }}><option value="">Choose fund</option>{availablePortfolios.map(p => <option key={p.id} value={p.id}>{p.name}{p.entityName ? ` · ${p.entityName}` : ""}</option>)}</select></div>
-            <div className="space-y-1"><Label htmlFor="aif-owner">Holding owner</Label><select id="aif-owner" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={effectiveEntity} disabled={entityLocked} onChange={e => setOwner(e.target.value)}><option value="">Choose reviewed owner</option>{(options?.entities || []).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>{entityLocked && <p className="text-xs text-muted-foreground">This holding is entity-bound.</p>}</div>
+            <div className="space-y-1"><Label htmlFor="aif-fund">Fund</Label><select id="aif-fund" disabled={lockFundSelection} className={controlClass} value={fund} onChange={e => { setSavedNotice(""); setError(""); setFund(e.target.value); const p = options?.portfolios?.find(x => x.id === e.target.value); if (!entityId) setOwner(p?.entityId || ""); }}><option value="">Choose fund</option>{availablePortfolios.map(p => <option key={p.id} value={p.id}>{p.name}{p.entityName ? ` · ${p.entityName}` : ""}</option>)}</select></div>
+            <div className="space-y-1"><Label htmlFor="aif-owner">Holding owner</Label><select id="aif-owner" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={effectiveEntity} disabled={entityLocked} onChange={e => { setSavedNotice(""); setError(""); setOwner(e.target.value); }}><option value="">Choose reviewed owner</option>{(options?.entities || []).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>{entityLocked && <p className="text-xs text-muted-foreground">This holding is entity-bound.</p>}</div>
             <div className="space-y-1"><Label>Opening policy</Label><p className="pt-2 text-xs text-muted-foreground">Category, accounting policy and opening balances are saved as audited setup.</p></div>
             {allowNewRecords && <div className="flex items-end"><Button type="button" className="w-full" variant="outline" onClick={() => { setMode("SETUP"); setCorrecting(null); }}>Record / update setup</Button></div>}
           </div>
@@ -238,6 +254,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           {allowNewRecords && <div className="flex flex-wrap gap-2 border-b pb-3" role="tablist" aria-label="AIF workflows">
             {((principalInterestPayment ? ["SETUP", "DISTRIBUTION"] : allowNewDistributions ? ["DISTRIBUTION", "TAX", "SETUP"] : ["TAX", "SETUP"]) as Mode[]).map(m => <Button key={m} type="button" role="tab" disabled={principalInterestPayment && m === "DISTRIBUTION" && !savedBaseline} aria-selected={mode === m} variant={mode === m ? "default" : "outline"} size="sm" onClick={() => { setMode(m); setCorrecting(null); setError(""); }}>{principalInterestPayment ? m === "SETUP" ? "1. Opening investment" : "2. Principal + interest payment" : m === "DISTRIBUTION" ? "Record distribution" : m === "TAX" ? "Annual tax allocation" : "Setup / accounting policy"}</Button>)}
             {!principalInterestPayment && allowNewDistributions && mode === "DISTRIBUTION" && <div className="ml-auto flex flex-wrap gap-1">{(["A", "B", "C"] as const).map(x => <Button key={x} variant="ghost" size="sm" type="button" onClick={() => loadExample(x)}>Load example {x} — draft only</Button>)}</div>}
+          </div>}
+          {needsSetup && mode !== "SETUP" && !savedNotice && <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <p>Opening setup is required before this fund can save a distribution. Use the reviewed fund records, not estimated amounts.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setMode("SETUP"); setError(""); }}>Open setup</Button>
           </div>}
           {correcting && <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><span>Correcting {correcting.kind.toLowerCase()} record {correcting.id}. Saving appends a correction; original stays in audit history.</span><Button type="button" variant="ghost" size="sm" onClick={() => { setCorrecting(null); setReason(""); }}>Cancel correction</Button></div><Field label="Reason for correction"><Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what has changed and why" /></Field></div>}
           {mode === "SETUP" && <div className="space-y-4">
@@ -257,7 +277,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
             <FormGrid>
               {!principalInterestPayment && <Field label="Distribution date"><Input type="date" value={draft.distributionDate} onChange={e => setD("distributionDate", e.target.value)} /></Field>}
               <Field label="Receipt date"><Input type="date" value={draft.receiptDate} onChange={e => setDraft(d => ({ ...d, receiptDate: e.target.value, ...(principalInterestPayment ? { distributionDate: e.target.value } : {}) }))} /></Field>
-              <Field label="Statement reference"><Input value={draft.reference} onChange={e => setD("reference", e.target.value)} /></Field>
+              <Field label="Statement reference"><Input aria-required="true" value={draft.reference} onChange={e => setD("reference", e.target.value)} placeholder="Statement or bank transaction reference" /></Field>
               <Field label="Currency"><Input maxLength={3} disabled={principalInterestPayment} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
               {!principalInterestPayment && <Field label="Classification status"><select className={controlClass} value={draft.status} onChange={e => setD("status", e.target.value)}><option value="PROVISIONAL">Provisional</option><option value="FINAL">Final</option></select></Field>}
               <Field label="Tax year"><Input value={draft.taxYear} onChange={e => setD("taxYear", e.target.value)} placeholder="FY2025-26" /></Field>
@@ -326,7 +346,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
                   setCustomCharacterRows(rows => rows.filter(row => row !== i).map(row => row > i ? row - 1 : row));
                 }}>Remove component</Button>
               </div>)}</div>
-              {(() => { const r = reconciliation(draft); return <div className={`mt-3 flex flex-wrap gap-x-5 gap-y-1 rounded px-3 py-2 text-xs ${r.difference === 0 ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`} aria-live="polite"><span>Gross <b>{money(r.gross, draft.currency)}</b></span><span>Expected net <b>{money(r.expectedNet, draft.currency)}</b></span><span>Entered net <b>{money(draft.netReceipt, draft.currency)}</b></span><span>Difference <b>{money(r.difference, draft.currency)}</b></span></div>; })()}
+              {(() => { const r = reconciliation(draft); return <div className={`mt-3 rounded px-3 py-2 text-xs ${r.difference === 0 ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`} aria-live="polite">
+                <p className="mb-1 font-semibold">Amount check only — this draft is not saved</p>
+                <div className="flex flex-wrap gap-x-5 gap-y-1"><span>Gross <b>{money(r.gross, draft.currency)}</b></span><span>Expected net <b>{money(r.expectedNet, draft.currency)}</b></span><span>Entered net <b>{money(draft.netReceipt, draft.currency)}</b></span><span>Difference <b>{money(r.difference, draft.currency)}</b></span></div>
+              </div>; })()}
             </div>}
             {draft.reference.startsWith("Example B") && !exampleBAllocation && <p role="status" className="rounded-md border border-amber-400/50 bg-amber-50 p-3 text-sm text-amber-950">This draft requires an earlier allocation reference. No recorded 200,000 tax allocation is available: use Annual tax allocation to create and save the reviewed 200,000 allocation first, then return and select it here. This draft never creates or saves that allocation automatically.</p>}
             <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-950"><AlertTriangle className="mr-1 inline size-3.5" />A historical bank receipt dated before a later bank balance can be rejected as a new credit. If already included, choose ALREADY_IN_BALANCE and provide evidence. Link existing cash flow to reuse a payout; do not enter it twice.</p>
@@ -347,6 +370,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
             <SaveRow pending={save.isPending} onSave={() => saveRecord("TAX", taxDraft)} label={correcting ? "Append correction" : "Save annual tax allocation"} />
           </div>}
           </>}
+          {savedNotice && <p role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">{savedNotice}</p>}
           {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
         </>}
       </CardContent>
