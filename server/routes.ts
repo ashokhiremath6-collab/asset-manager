@@ -9,7 +9,7 @@ import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
 import { portfolioHealthMarkdown } from "@shared/portfolio-health";
 import { loadPortfolioHealth, type HealthAccountEvidence } from "./portfolio-health-store";
 import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook, verifyAprilOpeningReceipt } from "./april-opening-basis";
-import { aprilOpeningBaselines } from "@shared/schema";
+import { aifRecords, aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
@@ -36,6 +36,8 @@ import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToT
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
+import { alternativesFundStatement } from "./alternatives-fund-statement";
+import type { AifRecord } from "@shared/aif-distributions";
 import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff, qualifyMfClosedPosition } from "./mf-holding-performance";
 import { mfStatementCoversTrade, correctedMfHistoryMode, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
@@ -5997,6 +5999,8 @@ export async function registerRoutes(
   app.get("/api/portfolios/alternatives-list", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
+      const includeStatement = req.query.view === "fund-statement";
+      if (includeStatement) res.setHeader("Cache-Control", "private, no-store");
       const [allPortfolios, allEntities] = await Promise.all([
         storage.getPortfolios(undefined, tenantId),
         storage.getEntities(undefined, tenantId),
@@ -6005,6 +6009,19 @@ export async function registerRoutes(
       for (const e of allEntities) entityMap[e.id] = e.name;
 
       const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
+      const statementRecords = new Map<string, (AifRecord & { cashFlowId: string | null })[]>();
+      if (includeStatement && altPortfolios.length) {
+        const table = aifRecords;
+        const records = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          tx.select().from(table).where(and(eq(table.tenantId, tenantId),
+            inArray(table.portfolioId, altPortfolios.map(p => p.id)), inArray(table.kind, ["SETUP", "DISTRIBUTION"]))));
+        for (const record of records) {
+          if (record.kind !== "SETUP" && record.kind !== "DISTRIBUTION") continue;
+          const match = statementRecords.get(record.portfolioId) || [];
+          match.push({ ...record, kind: record.kind });
+          statementRecords.set(record.portfolioId, match);
+        }
+      }
       const { calculatePmsXirrComparison } = await import("./pms-cash-flow-xirr");
       const results = await Promise.all(alternativePortfolioGroups(altPortfolios).map(async (group) => {
         const alt = group[0];
@@ -6025,6 +6042,7 @@ export async function registerRoutes(
         let paymentCount = 0;
         let holdingId: string | null = null;
         let purchase = alternativePurchaseSummary([], alt.purchaseDate, null);
+        let statement: ReturnType<typeof alternativesFundStatement> | null = null;
         let performance: Record<string, unknown> = {
           rateUnit: "fraction",
           reportedXirr: null,
@@ -6058,9 +6076,14 @@ export async function registerRoutes(
 
           const flows = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
             (await Promise.all(group.map(p => storage.getPmsCashFlows(p.id, tx)))).flat());
+          const scope = { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: group.map(p => p.id) };
+          if (includeStatement) statement = alternativesFundStatement({
+            scope, purchase, value: latest.totalValue, valuationDate: latest.asOfDate, flows,
+            records: group.flatMap(p => statementRecords.get(p.id) || []),
+          });
           paymentCount = flows.length;
           let comparison = calculatePmsXirrComparison({
-            scope: { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: group.map(p => p.id) },
+            scope,
             flows,
             currentValue: latest.totalValue == null ? NaN : Number(latest.totalValue),
             terminalDate: snapshotDateToIso(latest.asOfDate),
@@ -6116,6 +6139,7 @@ export async function registerRoutes(
           statedIrr,
           paymentCount,
           performance,
+          ...(includeStatement ? { statement } : {}),
         };
       }));
       res.json(results.filter(row => row !== null));

@@ -1,0 +1,101 @@
+import { Link } from "wouter";
+import { formatAssetDate } from "@shared/asset-date";
+
+export type AlternativeFundStatement = {
+  asOfDate: string | null;
+  commitment: number | null;
+  called: number | null;
+  outstanding: number | null;
+  returned: number | null;
+  netInvested: number | null;
+  unitsHeld: number | null;
+  navPerUnit: number | null;
+  value: number | null;
+  distributions: number | null;
+  unrealized: number | null;
+};
+
+const headers = [
+  "S.No.", "Fund / Scheme Name", "Category", "Investment Date", "Capital Committed",
+  "Capital Called", "Outstanding Commitment", "Capital Returned", "Net Capital Invested",
+  "Total Units Allotted", "Current Units Held", "Latest NAV / Unit", "Current Value",
+  "Cumulative Distributions", "Realized G/L", "Unrealized G/L", "Total G/L", "XIRR %", "Fund Maturity Date",
+];
+
+const numbers = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
+const missing = <span className="text-muted-foreground" title="Not recorded or not reliably calculable">—</span>;
+
+function money(value: number | null | undefined, currency: string, nav = false) {
+  if (value == null || !Number.isFinite(value)) return missing;
+  return <span data-private>{new Intl.NumberFormat("en-IN", {
+    style: "currency", currency: /^[A-Z]{3}$/.test(currency) ? currency : "INR",
+    minimumFractionDigits: 2, maximumFractionDigits: nav ? 6 : 2,
+  }).format(value)}</span>;
+}
+
+export function AlternativesFundStatement({ investments }: {
+  investments: {
+    id: string; name: string; entityName: string | null; category: string | null;
+    purchaseDate: string | null; currency: string; irr: number | null;
+    statement?: AlternativeFundStatement | null;
+  }[];
+}) {
+  return (
+    <section className="rounded-lg border border-border bg-card" aria-labelledby="alt-statement-title">
+      <div className="space-y-1 px-4 py-3">
+        <h2 id="alt-statement-title" className="font-semibold">Fund Statement</h2>
+        <p id="alt-statement-basis" className="text-xs text-muted-foreground">
+          Each row uses its latest dated valuation. Distributions are recorded net receipts through that date, including any capital paid back.
+          {" "}Capital figures use the reviewed opening record and recorded movements; XIRR is the calculated net return.
+          {" "}A dash means not recorded or not reliably calculable, not zero.
+        </p>
+        <p className="text-xs text-muted-foreground">Scroll horizontally to see all 19 columns.</p>
+      </div>
+      <div className="overflow-x-auto border-t border-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+        tabIndex={0} role="region" aria-label="Fund Statement — scroll horizontally for more columns">
+        <table className="w-full border-collapse text-sm" aria-labelledby="alt-statement-title" aria-describedby="alt-statement-basis">
+          <thead className="bg-muted/70">
+            <tr>
+              {headers.map((label, i) => (
+                <th key={label} scope="col"
+                  className={`px-3 py-3 align-bottom text-xs font-semibold ${i >= 4 && i < 18 ? "min-w-28 text-right" : "text-left"}`}>
+                  {label}
+                  {i === 1 && <span className="block font-normal text-muted-foreground">Latest statement date shown below</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {investments.map(({ id, name, entityName, category, purchaseDate, currency, irr, statement }, index) => {
+              const cells = [
+                money(statement?.commitment, currency), money(statement?.called, currency),
+                money(statement?.outstanding, currency), money(statement?.returned, currency),
+                money(statement?.netInvested, currency), missing,
+                statement?.unitsHeld == null ? missing : <span data-private>{numbers.format(statement.unitsHeld)}</span>,
+                money(statement?.navPerUnit, currency, true), money(statement?.value, currency),
+                money(statement?.distributions, currency), missing, money(statement?.unrealized, currency), missing,
+                irr == null || !Number.isFinite(irr) ? missing : <span data-private>{irr.toFixed(2)}%</span>, missing,
+              ];
+              return (
+                <tr key={id} className="border-t border-border hover:bg-muted/30" data-testid={`row-fund-statement-${id}`}>
+                  <td className="px-3 py-3 align-top tabular-nums">{index + 1}</td>
+                  <th scope="row" className="min-w-[14rem] px-3 py-3 text-left align-top font-normal">
+                    <Link href={`/alternatives/${id}`} className="font-semibold text-foreground underline-offset-4 hover:underline focus-visible:underline">{name}</Link>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{entityName || "Unassigned"} · {currency}</div>
+                    <div className="text-xs text-muted-foreground">{statement?.asOfDate
+                      ? `As of ${formatAssetDate(statement.asOfDate)}` : "Statement date not recorded"}</div>
+                  </th>
+                  <td className="px-3 py-3 align-top">{category || missing}</td>
+                  <td className="whitespace-nowrap px-3 py-3 align-top" data-private>{formatAssetDate(purchaseDate)}</td>
+                  {cells.map((cell, i) => (
+                    <td key={headers[i + 4]} className={`whitespace-nowrap px-3 py-3 align-top tabular-nums ${i < 14 ? "text-right" : ""}`}>{cell}</td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

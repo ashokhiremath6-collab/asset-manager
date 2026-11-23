@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlternativesHistoryPanel } from "@/components/AlternativesHistoryPanel";
+import { AlternativesFundStatement, type AlternativeFundStatement } from "@/components/AlternativesFundStatement";
 import {
   Plus, Layers, ArrowRight, Search, ChevronUp, ChevronDown, Pencil,
   Loader2, Upload, FileSpreadsheet, List, LayoutGrid, Download, ReceiptText,
@@ -61,9 +62,21 @@ interface AltItem {
   statedIrr: number | null;
   paymentCount: number;
   performance: AssetPerformanceComparison & AlternativePerformanceInput["performance"];
+  statement?: AlternativeFundStatement | null;
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
+
+async function loadAlternativesList(fundStatement = false): Promise<AltItem[]> {
+  const response = await fetch(`/api/portfolios/alternatives-list${fundStatement ? "?view=fund-statement" : ""}`);
+  if (!response.ok) throw new Error(fundStatement ? "Could not load the Fund Statement." : "Alternative investment performance could not be loaded");
+  const rows: AltItem[] = await response.json();
+  return rows.map(row => ({
+    ...row,
+    irr: row.performance?.calculationStatus === "ok" && row.performance.calculatedPostTaxXirr != null
+      ? row.performance.calculatedPostTaxXirr * 100 : null,
+  }));
+}
 
 const ALT_CATEGORIES = ["Commodity", "Debentures", "Insurance/Pension", "Invits", "Jewellery", "Other"];
 
@@ -96,7 +109,8 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   // View mode: chevron (grouped sections) is default; flat is the classic table
-  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [viewMode, setViewMode] = useState<"chevron" | "flat" | "fund-statement">("chevron");
+  const showFundStatement = !isArt && viewMode === "fund-statement";
 
   // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -184,18 +198,16 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   // Data
   const { data: altList, isLoading } = useQuery<AltItem[]>({
     queryKey: ["alternatives-list"],
-    queryFn: async () => {
-      const response = await fetch("/api/portfolios/alternatives-list");
-      if (!response.ok) throw new Error("Alternative investment performance could not be loaded");
-      const rows: AltItem[] = await response.json();
-      return rows.map(row => ({
-        ...row,
-        irr: row.performance?.calculationStatus === "ok" && row.performance.calculatedPostTaxXirr != null
-          ? row.performance.calculatedPostTaxXirr * 100 : null,
-      }));
-    },
+    queryFn: () => loadAlternativesList(),
     staleTime: 60000,
     select: rows => selectAlternativeSection(rows, section),
+  });
+  const fundStatement = useQuery({
+    queryKey: ["alternatives-list", "fund-statement"],
+    queryFn: () => loadAlternativesList(true),
+    enabled: showFundStatement,
+    staleTime: 60000,
+    select: rows => selectAlternativeSection(rows, "alternatives"),
   });
 
   const { data: entities } = useQuery({
@@ -216,8 +228,9 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
   }, [altList]);
 
   // Filter + sort
+  const listRows = (showFundStatement ? fundStatement.data : null) ?? altList;
   const filtered = useMemo(() => {
-    let rows = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
+    let rows = (listRows || []).filter(p => globalEntityFilter.matchesName(p.entityName));
     if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
     if (fundSearch.trim()) {
       const q = fundSearch.trim().toLowerCase();
@@ -241,7 +254,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
       if (primary === 0 && sortKey === "entityName") return cmp(a, b, "name", "asc");
       return primary;
     });
-  }, [altList, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
+  }, [listRows, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
 
   const groupXirr = Object.fromEntries(
     Array.from(new Set(filtered.map(alt => alt.category || "Other"))).map(category => [
@@ -556,6 +569,7 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("chevron")}
+              aria-pressed={viewMode === "chevron"}
               data-testid="button-alt-view-chevron"
             >
               <List className="size-3.5" /> Sections
@@ -563,10 +577,18 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("flat")}
+              aria-pressed={viewMode === "flat"}
               data-testid="button-alt-view-flat"
             >
               <LayoutGrid className="size-3.5" /> Detailed
             </button>
+            {!isArt && <button
+              className={cn("px-3 py-1.5 text-xs font-medium flex items-center gap-1.5", showFundStatement ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}
+              onClick={() => setViewMode("fund-statement")}
+              aria-pressed={showFundStatement}
+            >
+              <FileSpreadsheet className="size-3.5" /> Fund Statement
+            </button>}
           </div>
         </div>
       )}
@@ -579,7 +601,14 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         Statement-reported returns are labelled separately on each holding, never substituted for calculated XIRR.
         Purchase values come from saved statements; unrealized gains exclude payouts.
       </p>
-      {isLoading ? (
+      {showFundStatement && fundStatement.isError ? (
+        <Card>
+          <CardContent className="flex items-center gap-3 p-4" role="alert">
+            <p className="text-sm">Could not load the Fund Statement.</p>
+            <Button size="sm" variant="outline" onClick={() => void fundStatement.refetch()}>Retry</Button>
+          </CardContent>
+        </Card>
+      ) : isLoading || (showFundStatement && fundStatement.isLoading) ? (
         <Card>
           <CardContent className="p-0">
             {[...Array(4)].map((_, i) => (
@@ -611,7 +640,9 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
             No investments match the current filters.
           </CardContent>
         </Card>
-      ) : viewMode === "chevron" ? (
+      ) : showFundStatement ? (
+        <AlternativesFundStatement investments={filtered} />
+      ) : viewMode !== "flat" ? (
         <Card>
           <CardContent className="p-0">
             <ChevronHoldingsTable

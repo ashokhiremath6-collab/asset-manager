@@ -147,3 +147,4 @@
 - [Dashboard allocation policy](dashboard-allocation-policy.md) — IIFL/private investments are equity; LRS excluding bonds and ELNs is equity; bonds are debt and ELNs are Others.
 - [Restricted investor presentation](restricted-investor-presentation.md) — use the main app's shared views for owner-restricted access, not a separately simplified investment interface.
 - [Alternatives production types](alternatives-production-type-constraint.md) — live cash-flow constraints can lag development even when the managed publish diff reports no changes.
+- [Alternatives fund statement](alternatives-fund-statement.md) — follow the 19-column workbook; separate capital from cost and cash receipts from realized gains.

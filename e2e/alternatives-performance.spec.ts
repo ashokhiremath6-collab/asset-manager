@@ -1,5 +1,48 @@
 import { expect, test } from "@playwright/test";
 
+test("Fund Statement follows the spreadsheet and existing filters without filling gaps with zero", async ({ page }) => {
+  const rows = ["First owner", "Second owner"].map((entityName, i) => ({
+    id: `statement-${i}`, name: `Statement fund ${i + 1}`, entityName, category: "AIF", currency: "INR",
+    latestValue: 1020, asOfDate: "2026-10-31", purchaseDate: "2025-09-30", statedIrr: 99,
+    performance: { calculationStatus: i === 0 ? "ok" : "incomplete", calculatedPostTaxXirr: i === 0 ? 0.125 : null },
+    statement: {
+      asOfDate: "2026-10-31", commitment: i === 0 ? 2000 : null, called: null, outstanding: null,
+      returned: 0, netInvested: null, unitsHeld: 10.125, navPerUnit: 100.5,
+      value: 1020, distributions: 45, unrealized: 20,
+    },
+  }));
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route(/\/api\/portfolios\/alternatives-list(?:\?view=fund-statement)?$/, route => route.fulfill({ json: rows }));
+  await page.goto("/alternatives-performance-test.html");
+  await page.getByRole("button", { name: "Fund Statement", exact: true }).click();
+  const table = page.getByRole("table", { name: "Fund Statement", exact: true });
+  await expect(table.getByRole("columnheader")).toHaveText([
+    "S.No.", /Fund \/ Scheme Name/, "Category", "Investment Date", "Capital Committed", "Capital Called",
+    "Outstanding Commitment", "Capital Returned", "Net Capital Invested", "Total Units Allotted",
+    "Current Units Held", "Latest NAV / Unit", "Current Value", "Cumulative Distributions", "Realized G/L",
+    "Unrealized G/L", "Total G/L", "XIRR %", "Fund Maturity Date",
+  ]);
+  const first = table.getByTestId("row-fund-statement-statement-0");
+  const second = table.getByTestId("row-fund-statement-statement-1");
+  await expect(first.getByRole("link")).toHaveAttribute("href", "/alternatives/statement-0");
+  await expect(first.getByRole("rowheader")).toContainText("As of 31-10-26");
+  await expect(first.locator("td, th").nth(7)).toHaveText("₹0.00");
+  await expect(first.locator("td, th").nth(10)).toHaveText("10.125");
+  await expect(first.locator("td, th").nth(14)).toHaveText("—");
+  await expect(first.locator("td, th").nth(17)).toHaveText("12.50%");
+  await expect(second.locator("td, th").nth(17)).toHaveText("—");
+  await page.getByRole("button", { name: "First owner", exact: true }).click();
+  await expect(second).toHaveCount(0);
+  await expect(first).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scrollRegion = page.getByRole("region", { name: /Fund Statement — scroll horizontally/ });
+  expect(await scrollRegion.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Sections", exact: true }).click();
+  await expect(table).toHaveCount(0);
+  await expect(page.getByTestId("row-alt-holding-statement-0")).toBeVisible();
+});
+
 test("each alternative clearly identifies its holder before return notes, including unassigned entries", async ({ page }) => {
   const owners = ["Example Family Holdings Pvt Ltd", "Second Investor", null];
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
