@@ -30,6 +30,7 @@ const pages = {
   lrs: ForeignStocks, insurance: InsurancePolicies, property: RealEstate, bank: BankCash,
   pms: PMS, manual: ManualPortfolio,
   alternativeDetail: () => <Router hook={() => ["/alternatives/test-alt", () => {}]}><Route path="/alternatives/:id" component={PMSDetail} /></Router>,
+  pmsDetail: () => <Router hook={() => ["/pms/test-pms", () => {}]}><Route path="/pms/:id" component={PMSDetail} /></Router>,
 };
 const client = new QueryClient({ defaultOptions: { queries: {
   retry: false, queryFn: async ({ queryKey }) => (await fetch(queryKey.join("/"))).json(),

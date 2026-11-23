@@ -69,6 +69,10 @@ async function workspace(page: Page, options: { stale?: boolean; failApply?: boo
   await page.goto("/import-drafts-test.html");
   await expect(page.getByTestId("import-draft-details")).toHaveCount(0);
   await expect(page.getByTestId("import-drafts-layout")).toHaveClass(/grid-cols-1/);
+  const disclosure = page.getByRole("button", { name: "Saved drafts", exact: true });
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /changed-layout.pdf/ })).toHaveCount(0);
+  await disclosure.press("Enter");
   if (options.needsReview) {
     const card = page.getByRole("button", { name: /changed-layout.pdf/ });
     await expect(card).toContainText("Existing capital will be preserved");
@@ -102,6 +106,9 @@ test("applied drafts show readable saved figures in the list and detail without 
   expect(calls.apply).toBe(0);
   expect(calls.patch).toBe(0);
   expect(calls.read).toBe(0);
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(detail).toBeVisible();
   await page.getByRole("button", { name: "Back to saved drafts", exact: true }).click();
   await expect(page.getByTestId("import-draft-details")).toHaveCount(0);
   await expect(page.getByTestId("import-drafts-layout")).toHaveClass(/grid-cols-1/);
@@ -124,6 +131,7 @@ test("failed read survives reload; zero review, source and repeated submit keep 
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save draft", exact: true })).toBeEnabled();
   await page.reload();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
   await expect(page.getByLabel("Current value (INR)")).toHaveValue("0");
   await expect(page.getByLabel("Statement date")).toHaveValue("2026-09-30");
@@ -148,6 +156,7 @@ test("failed read survives reload; zero review, source and repeated submit keep 
   expect(calls.body).toContain('name="currentValue"\r\n\r\n0');
   expect(calls.body).toContain("original source bytes");
   await page.reload();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
   await expect(page.getByRole("button", { name: "Approve and submit statement" })).toHaveCount(0);
   expect(calls.apply).toBe(1);
@@ -175,6 +184,7 @@ test("uncertain save keeps the review and never retries the financial request au
   await expect(page.getByLabel("Current value (INR)")).toHaveValue("250");
   expect(calls.apply).toBe(1);
   await page.reload();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByRole("button", { name: /changed-layout.pdf/ }).click();
   await expect(page.getByLabel("Current value (INR)")).toHaveValue("250");
   expect(calls.apply).toBe(1);

@@ -4,7 +4,8 @@ import { api } from "@/lib/api";
 import { apiRequest } from "@/lib/queryClient";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
+import { DocumentHistoryDisclosure } from "@/components/DocumentHistoryDisclosure";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -332,6 +333,7 @@ export function AlternativeDocumentReview({
 }
 
 export function AlternativeDocumentHistory({ onResume }: { onResume: (document: AlternativeDocument) => void }) {
+  const [open, setOpen] = useState(false);
   const { data, isLoading, error, refetch, isFetching } = useQuery<{ documents: AlternativeDocument[] }>({
     queryKey: ["alternative-documents"],
     queryFn: async () => {
@@ -339,14 +341,15 @@ export function AlternativeDocumentHistory({ onResume }: { onResume: (document: 
       return response.json();
     },
     staleTime: 30_000,
+    enabled: open,
   });
   const documents = data?.documents || [];
 
   return (
-    <Card className="border-border/70">
+    <DocumentHistoryDisclosure title="Document history" open={open} onOpenChange={setOpen}>
       <CardContent className="space-y-3 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
-          <div><h2 className="text-sm font-semibold">Document history</h2><p className="text-xs text-muted-foreground">Saved sources and valuation review status</p></div>
+          <p className="text-xs text-muted-foreground">Saved sources and valuation review status</p>
           <Button variant="ghost" size="sm" className="h-8" disabled={isFetching} onClick={() => refetch()}><RotateCw className={`mr-1.5 size-3.5 ${isFetching ? "animate-spin" : ""}`} />Reload</Button>
         </div>
         {isLoading ? <div className="space-y-2"><div className="h-9 animate-pulse rounded bg-muted" /><div className="h-9 animate-pulse rounded bg-muted" /></div>
@@ -364,7 +367,7 @@ export function AlternativeDocumentHistory({ onResume }: { onResume: (document: 
             </div>
           ))}</div>}
       </CardContent>
-    </Card>
+    </DocumentHistoryDisclosure>
   );
 }
 

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { pmsDraftDescription } from "@/lib/pms-draft-description";
+import { DocumentHistoryDisclosure } from "@/components/DocumentHistoryDisclosure";
 
 type Draft = {
   id: string;
@@ -87,6 +88,7 @@ function statusLabel(status: string) {
 
 export function ImportDraftWorkspace({ portfolioId }: Props) {
   const queryClient = useQueryClient();
+  const [draftsOpen, setDraftsOpen] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [review, setReview] = useState<Review>({});
   const [acknowledgeWarnings, setAcknowledgeWarnings] = useState(false);
@@ -103,6 +105,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
       if (portfolioId) query.set("portfolioId", portfolioId);
       return request(`/api/import-drafts?${query.toString()}`);
     },
+    enabled: draftsOpen,
   });
   const drafts = listQuery.data?.drafts || [];
 
@@ -377,12 +380,9 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
         <span>{error}</span>
       </div>}
 
-      <div className={`grid gap-4 ${selectedId ? "lg:grid-cols-[minmax(240px,0.8fr)_minmax(0,1.6fr)]" : "grid-cols-1"}`} data-testid="import-drafts-layout">
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Saved drafts</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
+      <div className={`grid items-start gap-4 ${selectedId && draftsOpen ? "lg:grid-cols-[minmax(240px,0.8fr)_minmax(0,1.6fr)]" : "grid-cols-1"}`} data-testid="import-drafts-layout">
+        <DocumentHistoryDisclosure title="Saved drafts" open={draftsOpen} onOpenChange={setDraftsOpen}>
+          <CardContent className="space-y-2 p-4">
             {listQuery.isLoading ? (
               <div className="space-y-2" aria-label="Loading drafts"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
             ) : listQuery.isError ? (
@@ -417,7 +417,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
               </button>
             ))}
           </CardContent>
-        </Card>
+        </DocumentHistoryDisclosure>
 
         {selectedId && <Card data-testid="import-draft-details">
           {detailQuery.isLoading && selectedId ? (
@@ -440,7 +440,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
                   <p className="mt-1 text-xs text-muted-foreground">Draft version {selected.version} · Updated {new Date(selected.updatedAt).toLocaleString()}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setSelectedId("")} disabled={isBusy}>
+                  <Button size="sm" variant="outline" onClick={() => { setDraftsOpen(true); setSelectedId(""); }} disabled={isBusy}>
                     Back to saved drafts
                   </Button>
                   <Badge variant={isApplied ? "default" : "secondary"}>{statusLabel(selected.status)}</Badge>

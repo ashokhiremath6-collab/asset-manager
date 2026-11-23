@@ -9,6 +9,12 @@ Use the Promoter Investments screenshot's disclosure format across investment se
 
 **How to apply:** Reuse existing tools, handlers and evidence rules. Clearly disable and explain unsupported options. Avoid separate duplicate period-entry controls, and never enable a placeholder that implies a calculation exists. Keep section-specific financial disclosures and return coverage intact.
 
+Inline document and statement history should start collapsed on every page.
+
+**Why:** The user wants these lists to take up less space until needed.
+
+**How to apply:** Provide a clearly labeled, keyboard-accessible toggle; keep document actions intact. Vaults already behind a button and pages dedicated to browsing documents do not need a second disclosure.
+
 Direct Stocks period dates must be explicitly applied through “Calculate period XIRR”; distinguish edited dates from the period belonging to the displayed results.
 
 **Why:** The user could not tell whether changing dates recalculated the shown returns and explicitly requested the calculation button.

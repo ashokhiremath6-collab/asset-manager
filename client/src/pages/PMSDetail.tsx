@@ -5,7 +5,7 @@ import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
 import { UploadStatementDialog } from "./Alternatives";
-import { ArrowLeft, Plus, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { Button } from "@/components/ui/button";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
@@ -27,6 +27,7 @@ import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog"
 import { PmsDiscrepancyResolution } from "@/components/PmsDiscrepancyResolution";
 import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 import ImportDraftWorkspace from "@/components/ImportDraftWorkspace";
+import { DocumentHistoryDisclosure } from "@/components/DocumentHistoryDisclosure";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -95,7 +96,7 @@ export default function PMSDetail() {
         </AssetEntryMenu>
       </div>
 
-      {portfolio.type === "PMS" && <ImportDraftWorkspace portfolioId={portfolioId} />}
+      {portfolio.type === "PMS" && <ImportDraftWorkspace key={portfolioId} portfolioId={portfolioId} />}
 
       {isAlternative && <p className="text-sm text-muted-foreground">For new entries, use Alternatives → Add / update → Enter transaction history. Existing records can be reviewed and corrected below.</p>}
       {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} allowNewDistributions={false} allowNewRecords={false} />}
@@ -104,7 +105,7 @@ export default function PMSDetail() {
         <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
       )}
 
-      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} isPms={!isAlternative} />
+      <StatementHistory key={portfolioId} portfolioId={portfolioId} currency={portfolio.currency || "INR"} isPms={!isAlternative} />
       <UploadStatementDialog alt={showAlternativeValuation && isAlternative ? { id: portfolioId, name: portfolio.name, currency: portfolio.currency || "INR" } : null} onClose={() => setShowAlternativeValuation(false)} />
 
       <Portfolio
@@ -890,6 +891,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
 function StatementHistory({ portfolioId, currency, isPms }: { portfolioId: string; currency: string; isPms: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingReturnsId, setEditingReturnsId] = useState<string | null>(null);
   const [editReturnsForm, setEditReturnsForm] = useState({ r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
@@ -904,9 +906,10 @@ function StatementHistory({ portfolioId, currency, isPms }: { portfolioId: strin
     return `${sym}${v.toLocaleString("en-IN")}`;
   };
 
-  const { data: statements = [], isLoading } = useQuery<any[]>({
+  const { data: statements = [], isLoading, isError, refetch } = useQuery<any[]>({
     queryKey: ["pms-statements", portfolioId],
     queryFn: () => api.getPmsStatements(portfolioId),
+    enabled: open,
   });
 
   const deleteMutation = useMutation({
@@ -988,32 +991,26 @@ function StatementHistory({ portfolioId, currency, isPms }: { portfolioId: strin
     setEditingReturnsId(s.snapshotId);
   };
 
-  if (!isLoading && statements.length === 0) return null;
-
   return (
-    <Card data-testid="card-statement-history">
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <FileText className="size-4 text-primary" />
-          Import History
-          {statements.length > 0 && (
-            <span className="ml-1 text-xs font-normal text-muted-foreground">
-              {statements.length} snapshot{statements.length !== 1 ? "s" : ""}
-            </span>
-          )}
-        </CardTitle>
+    <DocumentHistoryDisclosure title="Import history" description={statements.length ? `${statements.length} saved snapshot${statements.length !== 1 ? "s" : ""}` : undefined} open={open} onOpenChange={setOpen} testId="card-statement-history">
+      <CardContent className="p-0">
         {statements.some((s: any) => s.holdingsCost != null) && (
-          <p className="text-xs text-muted-foreground">
+          <p className="px-4 py-3 text-xs text-muted-foreground">
             Cost is the holdings cost on the uploaded statement; capital is the recorded contribution basis.
             Calculated XIRR uses saved dated cash flows and is separate from a return reported by the manager.
           </p>
         )}
-      </CardHeader>
-      <CardContent className="p-0">
         {isLoading ? (
           <div className="px-4 py-3 space-y-2">
             {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-4 w-full" />)}
           </div>
+        ) : isError ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <p role="alert" className="text-destructive">Import history could not be loaded.</p>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+          </div>
+        ) : statements.length === 0 ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">No saved imports yet.</p>
         ) : (
           <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm" data-testid="table-statement-history">
@@ -1214,6 +1211,6 @@ function StatementHistory({ portfolioId, currency, isPms }: { portfolioId: strin
         confirmLabel="Delete"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
-    </Card>
+    </DocumentHistoryDisclosure>
   );
 }
