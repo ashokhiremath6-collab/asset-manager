@@ -400,7 +400,7 @@ function StatementDialog({
     extract.statementStartDate > extract.statementEndDate;
   const reviewError = dateConflict ? "Statement start cannot be after statement end."
     : targetAccountId && !targetAccount ? "This account is no longer available. Reopen the review from Bank Cash."
-    : bankConflict ? "The reviewed bank name differs from the saved bank. Check the statement before changing it."
+    : bankConflict ? "The statement bank differs from the selected account. Check the statement and select the correct bank account."
     : accountConflict ? "The reviewed account number does not match. Check the original statement or choose the right account."
     : crnConflict ? "The reviewed CRN does not match the saved account. Check it against the original statement."
     : currencyConflict ? "The reviewed currency does not match the saved account."

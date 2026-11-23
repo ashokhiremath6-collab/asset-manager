@@ -1,14 +1,17 @@
 import { expect, test } from "@playwright/test";
 
-for (const extraction of ["masked", "blank"] as const) {
+for (const extraction of ["masked", "blank", "saved Kotak alias"] as const) {
   test(`verified ${extraction} statement review updates the existing bank balance`, async ({ page }) => {
     test.setTimeout(60_000);
     const account = {
-      id: "bank-1", legacy: false, bankName: "Kotak Mahindra Bank Ltd.",
+      id: "bank-1", legacy: false,
+      bankName: extraction === "saved Kotak alias" ? "Kotak Bank Ltd.-Savings" : "Kotak Mahindra Bank Ltd.",
       accountNumber: "120023456789", accountNumberMasked: "••••6789", crn: "100200330",
       entityId: "owner", entityName: "Test Owner", accountType: "Current",
       currency: "INR", latestBalance: "12500.00", balanceDate: "2026-09-30",
     };
+    const otherBank = { ...account, id: "bank-2", bankName: "ICICI Bank Ltd-Savings" };
+    const hasAmbiguousNumber = extraction === "saved Kotak alias";
     const writes: unknown[] = [];
     await page.route("**/api/**", route => {
       const request = route.request();
@@ -16,10 +19,15 @@ for (const extraction of ["masked", "blank"] as const) {
       if (path === "/api/user") return route.fulfill({ json: { id: "tester", username: "fixture" } });
       if (path === "/api/workspace/revision") return route.fulfill({ json: { scope: "fixture", revision: "0" } });
       if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner", name: "Test Owner" }] });
-      if (path === "/api/bank-cash") return route.fulfill({ json: [account] });
+      if (path === "/api/bank-cash") return route.fulfill({ json: hasAmbiguousNumber ? [account, otherBank] : [account] });
       if (path === "/api/bank-cash/statement/parse") return route.fulfill({ json: {
         sessionId: "session", warnings: ["No full account number or CRN was read."],
-        extracted: extraction === "blank" ? {} : {
+        candidateAccountId: null,
+        extracted: extraction === "blank" ? {} : hasAmbiguousNumber ? {
+          bankName: "Kotak Mahindra Bank Ltd.", accountNumber: account.accountNumber, currency: "INR",
+          statementStartDate: "2026-10-01", statementEndDate: "2026-10-31",
+          latestBalance: "9001.23", balanceDate: "2026-10-31",
+        } : {
           bankName: "Kotak Bank", accountNumber: "XXX67891", currency: "INR",
           statementStartDate: "2026-11-01", statementEndDate: "2026-10-31",
         },
@@ -35,19 +43,32 @@ for (const extraction of ["masked", "blank"] as const) {
     });
     await page.goto("/bank-cash");
     const row = page.getByTestId("bank-account-bank-1");
-    await row.getByTitle("Review latest statement").click();
     const dialog = page.getByRole("dialog");
-    await dialog.locator('input[type="file"]').setInputFiles({
-      name: "test-statement.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic fixture"),
-    });
-    await dialog.getByRole("button", { name: "Read statement" }).click();
+    const openStatement = async (accountRow: typeof row) => {
+      await accountRow.getByTitle("Review latest statement").click();
+      await dialog.locator('input[type="file"]').setInputFiles({
+        name: "test-statement.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic fixture"),
+      });
+      await dialog.getByRole("button", { name: "Read statement" }).click();
+    };
     const save = dialog.getByRole("button", { name: "Confirm reviewed balance" });
-    await expect(save).toBeDisabled();
-    await dialog.getByRole("button", { name: /^Selected: Kotak Mahindra Bank Ltd/ }).click();
-    await expect(dialog.getByLabel("Bank name *")).toHaveValue(account.bankName);
-    await expect(dialog.getByLabel("Latest balance *")).toHaveValue("");
-    await expect(dialog.getByLabel("Balance date *")).toHaveValue("");
     const verified = dialog.getByRole("checkbox", { name: /I verified the selected account/ });
+    if (hasAmbiguousNumber) {
+      await openStatement(page.getByTestId("bank-account-bank-2"));
+      await dialog.getByRole("button", { name: /^Selected: ICICI Bank/ }).click();
+      await expect(dialog.getByRole("alert")).toContainText("The statement bank differs");
+      await verified.check();
+      await expect(save).toBeDisabled();
+      expect(writes).toHaveLength(0);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
+    await openStatement(row);
+    await expect(save).toBeDisabled();
+    await dialog.getByRole("button", { name: /^Selected: Kotak/ }).click();
+    await expect(dialog.getByLabel("Bank name *")).toHaveValue(account.bankName);
+    await expect(dialog.getByLabel("Latest balance *")).toHaveValue(hasAmbiguousNumber ? "9001.23" : "");
+    await expect(dialog.getByLabel("Balance date *")).toHaveValue(hasAmbiguousNumber ? "2026-10-31" : "");
     if (extraction === "masked") {
       await expect(dialog.getByRole("alert")).toHaveText("Statement start cannot be after statement end.");
       await dialog.getByLabel("Statement start").fill("2026-10-01");

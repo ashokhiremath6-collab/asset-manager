@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { reviewedBankLabelMatches } from "@shared/bank-statement-review";
 import {
   bankParseSessionBelongsTo,
   convertBankCashRowsToInr,
@@ -25,6 +26,14 @@ test("bank account matching refuses ambiguous or conflicting identifiers", () =>
   const duplicateCrn = [...accounts, { id: "account-c", accountNumber: "55443322", crn: "CRN-A", bankName: "Gamma Bank" }];
   assert.equal(findExactBankAccountCandidate(duplicateCrn, null, "CRN-A"), null);
   assert.equal(findExactBankAccountCandidate(accounts, "00112233", "CRN-B"), null);
+});
+
+test("Kotak account-type suffixes do not create a false bank mismatch", () => {
+  const statementBank = "Kotak Mahindra Bank Ltd.";
+  assert.equal(reviewedBankLabelMatches(statementBank, "Kotak Bank Ltd.-Savings"), true);
+  assert.equal(reviewedBankLabelMatches(statementBank, "Kotak Mahindra Bank Limited - Current Account"), true);
+  assert.equal(reviewedBankLabelMatches(statementBank, "ICICI Bank Ltd-Savings"), false);
+  assert.equal(reviewedBankLabelMatches(statementBank, "Kotak Securities"), false);
 });
 
 test("latest bank balance is selected by balance date then insertion time", () => {

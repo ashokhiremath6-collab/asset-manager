@@ -19,6 +19,9 @@ export function reviewedBankLabelMatches(reviewed: string | null, saved: string)
   const actual = compact(reviewed).replace(/\./g, "");
   const expected = compact(saved).replace(/\./g, "");
   if (!actual || actual === expected) return true;
-  const kotakAliases = ["KOTAKBANK", "KOTAKMAHINDRABANK", "KOTAKMAHINDRABANKLTD", "KOTAKMAHINDRABANKLIMITED"];
-  return kotakAliases.includes(actual) && kotakAliases.includes(expected);
+  // Older saved Kotak labels can include both the legal suffix and the
+  // account type, e.g. "Kotak Bank Ltd.-Savings". Match only known Kotak
+  // forms; an account number can occur at another bank too.
+  const kotakLabel = /^(?:KOTAKBANK|KOTAKMAHINDRABANK)(?:LTD|LIMITED)?(?:(?:SAVINGS|CURRENT)(?:ACCOUNT)?)?$/;
+  return kotakLabel.test(actual) && kotakLabel.test(expected);
 }

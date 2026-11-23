@@ -20,3 +20,9 @@ For a balance-only review on an explicitly selected existing account, use the re
 **Why:** A scanned statement could return either a masked number and a short bank name or no fields at all. The save failed when the form forwarded those suggestions instead of the existing identity the user had selected.
 
 **How to apply:** Keep conflicting identifiers, owners and currencies blocked. Masked suffixes can be consistency checks, never automatic matches. Require verification from the complete statement before saving; a running balance on a partial page is not evidence of a period close.
+
+For balance review, treat known institution-name variants with product suffixes as equivalent, but do not use an account number to override a different bank.
+
+**Why:** The same full account number can exist under two saved banks. A known Kotak savings label blocked its own statement, while the different bank still needed to be rejected.
+
+**How to apply:** Match only specific known aliases and preserve the selected account's saved identity. Require explicit selection when identifiers match more than one account. Do not rename, merge, or move saved accounts to resolve a label mismatch.
