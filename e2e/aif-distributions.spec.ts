@@ -1,5 +1,34 @@
 import { expect, test } from "@playwright/test";
 import { aifDistributionSchema } from "../shared/aif-distributions";
+test("typing distribution values and a replacement currency never blanks the form", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/aif/options", r => r.fulfill({ json: {
+    writeReady: true, entities: [{ id: "test-owner", name: "Synthetic owner" }],
+    portfolios: [{ id: "test-fund", name: "Alteria test fund", entityId: "test-owner", currency: "INR" }],
+    bankAccounts: [],
+  } }));
+  await page.route("**/api/aif/test-fund?*", r => r.fulfill({ json: { records: [], cashFlows: [], nav: null } }));
+  await page.goto("/aif-distribution-test.html");
+  const reference = page.getByLabel("Statement reference", { exact: true });
+  await reference.fill("Alteria statement receipt");
+  await page.getByLabel("Receipt date", { exact: true }).fill("2026-10-31");
+  await page.getByLabel("Net bank receipt", { exact: true }).fill("37328.54");
+  await page.getByRole("button", { name: "Add component", exact: true }).click();
+  await page.getByLabel("Component 1 amount", { exact: true }).fill("37328.54");
+  const currency = page.getByLabel("Currency", { exact: true });
+  await currency.fill("");
+  await expect(reference).toHaveValue("Alteria statement receipt");
+  await currency.pressSequentially("INR");
+  await currency.fill("₹");
+  await expect(reference).toHaveValue("Alteria statement receipt");
+  await currency.fill("INR");
+  await expect(reference).toHaveValue("Alteria statement receipt");
+  await expect(page.getByLabel("Net bank receipt", { exact: true })).toHaveValue("37328.54");
+  await expect(page.getByLabel("Component 1 amount", { exact: true })).toHaveValue("37328.54");
+  await expect(page.getByLabel("Receipt date", { exact: true })).toHaveValue("2026-10-31");
+  expect(errors).toEqual([]);
+});
 test("AIF actual component: examples, net cash, correction audit and post-save refresh",async({page})=>{
   const records:any[]=[{id:"test-setup",kind:"SETUP",entryKind:"ORIGINAL",portfolioId:"test-fund",entityId:"test-owner",data:{baselineDate:"2026-01-01",commitment:3000000,capitalPaid:2000000,capitalReturned:0,units:100,accountingPolicy:"PERSONAL",policyNotes:"Reviewed synthetic fixture",category:"II"},createdAt:"2026-01-01",actorUserId:"test-actor"}];
   let reads=0;

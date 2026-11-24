@@ -28,7 +28,9 @@ const blankDistribution = (): AifDistribution => ({
 });
 const blankTax = (): AifTax => ({ taxYear: "", date: today(), form: "", reference: "", character: "", income: 0, loss: 0, withholding: 0, alreadyRecorded: false, recordedReference: "", attachmentId: null });
 const kindLabels: Record<string, string> = { INTEREST: "Interest", OTHER_INCOME: "Other income", CAPITAL_GAIN: "Capital gain", RETURN_OF_CAPITAL: "Return of capital", PREVIOUS_INCOME: "Earlier allocated income", UNCLEAR: "Unclear / unclassified" };
-const money = (v: unknown, currency = "INR") => Number(v || 0).toLocaleString(undefined, { style: "currency", currency, maximumFractionDigits: 2 });
+const money = (v: unknown, currency = "INR") => /^[A-Z]{3}$/.test(currency)
+  ? Number(v || 0).toLocaleString(undefined, { style: "currency", currency, maximumFractionDigits: 2 })
+  : "Enter a three-letter currency";
 const dateLabel = (v: unknown) => typeof v === "string" ? v.slice(0, 10) : "—";
 const errorText = (e: unknown) => e instanceof Error ? e.message : "The request could not be completed.";
 
@@ -282,7 +284,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
           {mode === "DISTRIBUTION" && (allowNewDistributions || correcting) && <div className="space-y-4">
             <FormGrid>
               {!principalInterestPayment && <Field label="Distribution date"><Input type="date" value={draft.distributionDate} onChange={e => setD("distributionDate", e.target.value)} /></Field>}
-              <Field label="Receipt date"><Input type="date" readOnly={addingBankLink} value={draft.receiptDate} onChange={e => setDraft(d => ({ ...d, receiptDate: e.target.value, ...(principalInterestPayment ? { distributionDate: e.target.value } : {}) }))} /></Field>
+              <Field label="Receipt date"><Input type="date" readOnly={addingBankLink} value={draft.receiptDate} onChange={e => {
+                const receiptDate = e.target.value;
+                setDraft(d => ({ ...d, receiptDate, ...(principalInterestPayment ? { distributionDate: receiptDate } : {}) }));
+              }} /></Field>
               <Field label="Statement reference"><Input aria-required="true" value={draft.reference} onChange={e => setD("reference", e.target.value)} placeholder="Statement or bank transaction reference" /></Field>
               <Field label="Currency"><Input maxLength={3} disabled={principalInterestPayment || correctingDistribution} value={draft.currency} onChange={e => setD("currency", e.target.value.toUpperCase())} /></Field>
               {!principalInterestPayment && <Field label="Classification status"><select className={controlClass} value={draft.status} onChange={e => setD("status", e.target.value)}><option value="PROVISIONAL">Provisional</option><option value="FINAL">Final</option></select></Field>}
