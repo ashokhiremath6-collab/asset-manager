@@ -20,7 +20,8 @@ export const privateEquityStatementBasis =
   "The latest statement date is a reference and does not establish the date of every register balance. " +
   "Outstanding commitment is committed less called capital where both are recorded. " +
   "Cumulative distributions may include income and returned capital; they are not automatically capital returned or realized gains. " +
-  "Units, capital returned, net capital invested, gains and calculated XIRR remain unavailable without supporting evidence. " +
+  "Where a reviewed opening and classified transactions exist, capital columns use that evidence through the separately displayed capital date. " +
+  "Units, gains and calculated XIRR remain unavailable without supporting evidence. " +
   "Reported fund XIRR is shown separately on the fund page. A dash means unavailable, not zero.";
 
 function amount(value: number | string | null | undefined): number | null {

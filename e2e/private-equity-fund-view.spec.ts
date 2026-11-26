@@ -49,6 +49,82 @@ async function prepare(page: Page, options: { empty?: boolean; failHistory?: boo
   return writes;
 }
 
+test("PE reuses Alternatives distribution controls, saves without a bank link and refreshes capital columns", async ({ page }) => {
+  const unexpected = await prepare(page);
+  const records: any[] = [{
+    id: "opening", portfolioId: "fund", entityId: "owner", actorUserId: "actor", createdAt: "2026-01-01",
+    kind: "SETUP", entryKind: "ORIGINAL", supersedesId: null,
+    data: { baselineDate: "2026-01-01", commitment: 200000, capitalPaid: 120000,
+      capitalReturned: 0, units: 100, accountingPolicy: "PERSONAL", policyNotes: "Reviewed", category: "II" },
+  }];
+  const writes: any[] = [];
+  await page.route("**/api/pe-aif/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/options")) return route.fulfill({ json: {
+      writeReady: true, entities: [{ id: "owner", name: "First owner" }],
+      portfolios: [{ id: "fund", entityId: "owner", name: fund.fundName, currency: "INR" }], bankAccounts: [],
+    } });
+    if (path.endsWith("/statements")) return route.fulfill({ json: records.length > 1 ? {
+      fund: { asOfDate: "2026-02-01", commitment: 200000, called: 120000, outstanding: 80000,
+        returned: 600, netInvested: 119400, distributions: 960 },
+    } : {} });
+    if (path.endsWith("/records")) {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      const saved = { ...body, id: "receipt", portfolioId: "fund", actorUserId: "actor", createdAt: "2026-02-01" };
+      records.push(saved);
+      return route.fulfill({ json: saved });
+    }
+    return route.fulfill({ json: { records, summary: {
+      capitalPaid: 120000, capitalReturned: records.length > 1 ? 600 : 0,
+      unreturnedCapital: records.length > 1 ? 119400 : 120000, unitsHeld: 100,
+      incomePaid: records.length > 1 ? 400 : 0, incomeAllocated: 0, allocations: [], unclassified: [],
+    }, cashFlows: [] } });
+  });
+  await page.getByTestId("fixture-asset").selectOption("privateEquity");
+  await page.getByText("Add / update", { exact: true }).click();
+  await page.getByTestId("button-open-manual-cash-flow-entry").click();
+  await page.getByTestId("select-inline-cash-flow-type").click();
+  await expect(page.getByRole("option", { name: "Principal + interest payment", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Capital setup / annual tax allocations", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "Distribution", exact: true }).click();
+  await expect(page.getByText("Private equity ledger", { exact: true })).toBeVisible();
+  await page.getByLabel("Statement reference", { exact: true }).fill("PE source receipt");
+  await page.getByLabel("Distribution date", { exact: true }).fill("2026-02-01");
+  await page.getByLabel("Receipt date", { exact: true }).fill("2026-02-01");
+  await page.getByRole("combobox", { name: "Classification status", exact: true }).selectOption("FINAL");
+  await page.getByRole("button", { name: "Add component", exact: true }).click();
+  await page.getByLabel("Component 1 category", { exact: true }).selectOption("INTEREST");
+  await page.getByLabel("Component 1 amount", { exact: true }).fill("400");
+  await page.getByRole("button", { name: "Add component", exact: true }).click();
+  await page.getByLabel("Component 2 category", { exact: true }).selectOption("RETURN_OF_CAPITAL");
+  await page.getByLabel("Component 2 amount", { exact: true }).fill("600");
+  await page.getByLabel("TDS / withholding", { exact: true }).fill("40");
+  await page.getByLabel("Net bank receipt", { exact: true }).fill("960");
+  await page.getByRole("button", { name: "Save distribution", exact: true }).click();
+  await expect(page.getByText("Distribution saved to the ledger. Bank Cash was not changed.", { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].data).toMatchObject({ bankTreatment: "NO_BANK_LINK", bankAccountId: "", withholding: 40, netReceipt: 960 });
+  await expect(page.getByText("Capital through 2026-02-01", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-results/private-equity-entry-parity.png" });
+  expect(unexpected).toHaveLength(0);
+});
+
+test("PE saves a single transaction with units through its existing ledger", async ({ page }) => {
+  const writes = await prepare(page);
+  await page.getByTestId("fixture-asset").selectOption("privateEquity");
+  await page.getByText("Add / update", { exact: true }).click();
+  await page.getByTestId("button-open-manual-cash-flow-entry").click();
+  await page.getByTestId("input-inline-cash-flow-date").fill("01-09-26");
+  await page.getByTestId("input-inline-cash-flow-amount").fill("700");
+  await page.getByTestId("input-pe-cash-flow-units").fill("2.5");
+  await page.getByTestId("button-save-pe-transaction").click();
+  await expect(page.getByText("Cash-flow history saved", { exact: true }).first()).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].path).toBe("/api/manual-assets/PRIVATE_EQUITY/fund/cash-flows/batch");
+  expect(writes[0].body.entries[0]).toMatchObject({ date: "2026-09-01", amount: 700, units: 2.5, type: "INVESTMENT" });
+});
+
 test("default statement keeps owners separate and opens full fund information and history without writes", async ({ page }) => {
   const writes = await prepare(page);
   await page.getByTestId("fixture-asset").selectOption("privateEquity");

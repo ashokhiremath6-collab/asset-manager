@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { ManualCashFlowDialog } from "@/components/ManualCashFlowDialog";
 import { PrivateEquityFundStatement } from "@/components/PrivateEquityFundStatement";
+import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 import { AssetPerformanceComparisonCard, type AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -198,6 +199,9 @@ export default function PrivateEquityDetail() {
       )}
 
       <PrivateEquityFundStatement funds={[fund]} entities={entitiesQuery.data || []} />
+      {fund.entityId && <AifDistributionPanel portfolioId={fund.id} entityId={fund.entityId}
+        apiBase="/api/pe-aif" lockFundSelection allowNewRecords={false}
+        allowNewDistributions={false} paymentCurrency={fund.currency || "INR"} />}
 
       <Card>
         <CardHeader className="pb-3"><CardTitle className="text-base">Recorded transaction history</CardTitle></CardHeader>

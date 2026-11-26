@@ -1449,6 +1449,7 @@ export const manualAssetCashFlows = pgTable("manual_asset_cash_flows", {
   currency: text("currency").notNull(),
   date: text("date").notNull(),
   amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  units: numeric("units", { precision: 28, scale: 8 }),
   type: text("type").notNull(),
   grossAmount: numeric("gross_amount", { precision: 15, scale: 2 }),
   withholdingTax: numeric("withholding_tax", { precision: 15, scale: 2 }),
@@ -2891,4 +2892,51 @@ export const aifRecords = pgTable("aif_records", {
   check("aif_records_entry_kind", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
   check("aif_records_parent_required", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
   ...aifPolicies("aif_records"),
+]).enableRLS();
+
+function peFundPolicies(name: string) {
+  const owner = sql`EXISTS (SELECT 1 FROM private_equity_funds f WHERE f.id = fund_id AND f.tenant_id = ${sql.identifier(name)}.tenant_id AND f.entity_id = ${sql.identifier(name)}.entity_id)`;
+  return [
+    pgPolicy(`${name}_select`, { for: "select", to: "public", using: aifTenantPredicate }),
+    pgPolicy(`${name}_insert`, { for: "insert", to: "public", withCheck: sql`${aifTenantPredicate} AND actor_user_id = NULLIF(current_setting('app.current_user_id', true), '') AND ${owner}` }),
+    pgPolicy(`${name}_update`, { for: "update", to: "public", using: sql`false`, withCheck: sql`false` }),
+    pgPolicy(`${name}_delete`, { for: "delete", to: "public", using: sql`false` }),
+  ];
+}
+// Separate PE evidence, sharing the reviewed AIF data contract, never its rows.
+export const peFundAttachments = pgTable("pe_fund_attachments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("fund_id").notNull().references(() => privateEquityFunds.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, () => peFundPolicies("pe_fund_attachments")).enableRLS();
+
+export const peFundRecords = pgTable("pe_fund_records", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("fund_id").notNull().references(() => privateEquityFunds.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  identity: text("identity").notNull(),
+  data: jsonb("data").$type<Record<string, any>>().notNull(),
+  reason: text("reason"),
+  cashFlowId: varchar("cash_flow_id").references(() => manualAssetCashFlows.id),
+  attachmentId: varchar("attachment_id").references(() => peFundAttachments.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [
+  index("pe_fund_records_scope").on(t.tenantId, t.entityId, t.portfolioId),
+  uniqueIndex("pe_fund_records_parent").on(t.supersedesId),
+  uniqueIndex("pe_fund_records_original").on(t.tenantId, t.entityId, t.portfolioId, t.kind, t.identity).where(sql`${t.entryKind} = 'ORIGINAL'`),
+  check("pe_fund_records_kind", sql`${t.kind} IN ('SETUP','DISTRIBUTION','TAX')`),
+  check("pe_fund_records_entry_kind", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("pe_fund_records_parent_required", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  ...peFundPolicies("pe_fund_records"),
 ]).enableRLS();

@@ -624,7 +624,7 @@ export default function PrivateEquity() {
       </div>
 
       <PrivateEquityHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
-      <ManualCashFlowEntryPanel title="Private-equity cash-flow entry" targets={globallyFilteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, name: fund.fundName, currency: fund.currency || "INR" }))} />
+      <ManualCashFlowEntryPanel fundAccounting actionLabel="Enter transaction history" title="Private-equity transaction entry" targets={globallyFilteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, entityId: fund.entityId, name: fund.fundName, currency: fund.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}
       <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); setImportFile(null); setImportPassword(""); setImportError(""); setImportNeedsPassword(false); } }}>

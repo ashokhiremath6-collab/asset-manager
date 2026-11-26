@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 
 export type AlternativeFundStatement = {
   capitalBasis?: string | null;
+  capitalBasisLabel?: string | null;
   unavailableReasons?: Partial<Record<"unitsAllotted" | "realized" | "totalGain" | "returned" | "netInvested", string | null>>;
   asOfDate: string | null;
   commitment: number | null;
@@ -136,7 +137,7 @@ export function AlternativesFundStatement({ investments, detailBasePath = "/alte
                     <div className="mt-0.5 text-xs text-muted-foreground">{entityName || "Unassigned"} · {currency}</div>
                     <div className="text-xs text-muted-foreground">{statement?.asOfDate
                       ? `${statementDatePrefix} ${formatAssetDate(statement.asOfDate)}` : "Statement date not recorded"}</div>
-                    {statement?.capitalBasis && <div className="mt-1 text-xs text-muted-foreground" title={statement.capitalBasis}>Capital: complete dated history (confirmed)</div>}
+                    {statement?.capitalBasis && <div className="mt-1 text-xs text-muted-foreground" title={statement.capitalBasis}>{statement.capitalBasisLabel || "Capital: complete dated history (confirmed)"}</div>}
                   </th>
                   <td className="px-3 py-3 align-top">{category || missing}</td>
                   <td className="whitespace-nowrap px-3 py-3 align-top" data-private>{formatAssetDate(purchaseDate)}</td>

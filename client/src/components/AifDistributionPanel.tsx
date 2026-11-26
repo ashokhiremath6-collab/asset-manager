@@ -28,20 +28,20 @@ const blankDistribution = (): AifDistribution => ({
 });
 const blankTax = (): AifTax => ({ taxYear: "", date: today(), form: "", reference: "", character: "", income: 0, loss: 0, withholding: 0, alreadyRecorded: false, recordedReference: "", attachmentId: null });
 const kindLabels: Record<string, string> = { INTEREST: "Interest", OTHER_INCOME: "Other income", CAPITAL_GAIN: "Capital gain", RETURN_OF_CAPITAL: "Return of capital", PREVIOUS_INCOME: "Earlier allocated income", UNCLEAR: "Unclear / unclassified" };
-const money = (v: unknown, currency = "INR") => /^[A-Z]{3}$/.test(currency)
+const money = (v: unknown, currency = "INR") => v == null ? "Unavailable" : /^[A-Z]{3}$/.test(currency)
   ? Number(v || 0).toLocaleString(undefined, { style: "currency", currency, maximumFractionDigits: 2 })
   : "Enter a three-letter currency";
 const dateLabel = (v: unknown) => typeof v === "string" ? v.slice(0, 10) : "—";
 const errorText = (e: unknown) => e instanceof Error ? e.message : "The request could not be completed.";
 
-export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, allowNewRecords = true, lockFundSelection = false, principalInterestPayment = false, paymentCurrency = "INR" }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; allowNewRecords?: boolean; lockFundSelection?: boolean; principalInterestPayment?: boolean; paymentCurrency?: string }) {
+export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, allowNewRecords = true, lockFundSelection = false, principalInterestPayment = false, paymentCurrency = "INR", apiBase = "/api/aif" }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; allowNewRecords?: boolean; lockFundSelection?: boolean; principalInterestPayment?: boolean; paymentCurrency?: string; apiBase?: "/api/aif" | "/api/pe-aif" }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode>(allowNewDistributions ? "DISTRIBUTION" : "TAX");
   const [owner, setOwner] = useState(entityId || "");
   const [fund, setFund] = useState(portfolioId);
   const [draftSetup, setDraftSetup] = useState<SetupDraft>(blankSetup);
   const newDistribution = (): AifDistribution => principalInterestPayment ? {
-    ...blankDistribution(), currency: paymentCurrency.toUpperCase(), status: "FINAL", bankTreatment: "NEW_CREDIT",
+    ...blankDistribution(), currency: paymentCurrency.toUpperCase(), status: "FINAL", bankTreatment: apiBase === "/api/pe-aif" ? "NO_BANK_LINK" : "NEW_CREDIT",
     components: [
       { kind: "RETURN_OF_CAPITAL", amount: 0, character: "", description: "Principal repayment" },
       { kind: "INTEREST", amount: 0, character: "", description: "Interest" },
@@ -58,16 +58,16 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const [savedNotice, setSavedNotice] = useState("");
 
   const optionsQuery = useQuery<Options>({
-    queryKey: ["aif-options"],
-    queryFn: async () => (await apiRequest("GET", "/api/aif/options")).json(),
+    queryKey: ["aif-options", apiBase],
+    queryFn: async () => (await apiRequest("GET", `${apiBase}/options`)).json(),
   });
   const options = optionsQuery.data;
   const availablePortfolios = (options?.portfolios || []).filter(p => !entityId || p.id === portfolioId || p.entityId === entityId);
   const effectiveEntity = entityId || owner;
   const selectedFund = options?.portfolios?.find(p => p.id === fund);
   const dataQuery = useQuery<Payload>({
-    queryKey: ["aif-distributions", fund, effectiveEntity],
-    queryFn: async () => (await apiRequest("GET", `/api/aif/${encodeURIComponent(fund)}${effectiveEntity ? `?entityId=${encodeURIComponent(effectiveEntity)}` : ""}`)).json(),
+    queryKey: ["aif-distributions", fund, effectiveEntity, apiBase],
+    queryFn: async () => (await apiRequest("GET", `${apiBase}/${encodeURIComponent(fund)}${effectiveEntity ? `?entityId=${encodeURIComponent(effectiveEntity)}` : ""}`)).json(),
     enabled: !!fund && !!effectiveEntity,
   });
   const records = dataQuery.data?.records || [];
@@ -91,14 +91,14 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const save = useMutation({
     mutationFn: async (payload: { kind: "SETUP" | "DISTRIBUTION" | "TAX"; entryKind: "ORIGINAL" | "CORRECTION" | "REVERSAL"; supersedesId?: string; reason?: string; data: unknown }) => {
       const body = { entityId: effectiveEntity, ...payload };
-      const result: AifRecord = await (await apiRequest("POST", `/api/aif/${encodeURIComponent(fund)}/records`, body)).json();
+      const result: AifRecord = await (await apiRequest("POST", `${apiBase}/${encodeURIComponent(fund)}/records`, body)).json();
       if (!result?.id || result.kind !== payload.kind || result.portfolioId !== fund || result.entityId !== effectiveEntity) {
         throw new Error("The server did not confirm the save.");
       }
       return result;
     },
     onSuccess: (saved, submitted) => {
-      const prefixes = ["aif-distributions", "pms-cash-flows", "pms-real-irr", "alternatives-list", "dashboard", "family", "bank", "portfolio", "snapshot"];
+      const prefixes = ["aif-distributions", "pe-aif", "private-equity", "/api/private-equity", "manual-cash-flows", "manual-performance", "asset-performance", "pms-cash-flows", "pms-real-irr", "alternatives-list", "dashboard", "family", "bank", "portfolio", "snapshot"];
       // The confirmed commit and the subsequent refresh are separate. Refresh each
       // matching read once even if its query key matches more than one prefix.
       void qc.invalidateQueries({ predicate: q => prefixes.some(key => String(q.queryKey?.[0] || "").toLowerCase().includes(key)) });
@@ -162,7 +162,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
     setAttachmentBusy(true); setError("");
     try {
       const form = new FormData(); form.append("file", file); form.append("entityId", effectiveEntity);
-      const response = await fetch(`/api/aif/${encodeURIComponent(fund)}/attachments`, { method: "POST", credentials: "include", body: form });
+      const response = await fetch(`${apiBase}/${encodeURIComponent(fund)}/attachments`, { method: "POST", credentials: "include", body: form });
       if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
       const result = await response.json();
       if (mode === "DISTRIBUTION") setDraft(d => ({ ...d, attachmentId: result.id }));
@@ -172,14 +172,14 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   };
   const download = async (id: string) => {
     try {
-      const response = await apiRequest("GET", `/api/aif/attachments/${encodeURIComponent(id)}`);
+      const response = await apiRequest("GET", `${apiBase}/attachments/${encodeURIComponent(id)}`);
       const blob = await response.blob(); const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "aif-evidence"; a.click(); URL.revokeObjectURL(url);
     } catch (e) { setError(errorText(e)); }
   };
   const exportCsv = async () => {
     try {
-      const response = await apiRequest("GET", `/api/aif/${encodeURIComponent(fund)}/export${effectiveEntity ? `?entityId=${encodeURIComponent(effectiveEntity)}` : ""}`);
+      const response = await apiRequest("GET", `${apiBase}/${encodeURIComponent(fund)}/export${effectiveEntity ? `?entityId=${encodeURIComponent(effectiveEntity)}` : ""}`);
       const blob = await response.blob(); const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "aif-distributions.csv"; a.click(); URL.revokeObjectURL(url);
     } catch (e) { setError(errorText(e)); }
@@ -216,7 +216,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
     <Card className="overflow-hidden border-primary/20">
       <CardHeader className="bg-muted/30 pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Alternative investment ledger</p><CardTitle id="aif-heading" className="mt-1">{principalInterestPayment ? "Principal + interest onboarding" : "AIF distributions & tax allocations"}</CardTitle>
+          <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">{apiBase === "/api/pe-aif" ? "Private equity ledger" : "Alternative investment ledger"}</p><CardTitle id="aif-heading" className="mt-1">{principalInterestPayment ? "Principal + interest onboarding" : "AIF distributions & tax allocations"}</CardTitle>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{principalInterestPayment ? "Onboard the opening capital once, then record each principal + interest payment as one receipt. Principal reduces unreturned capital; only interest is income. This does not change a saved statement valuation." : "Append-only records keep fund receipts, tax allocations and capital return review separate from NAV. No accounting policy is preselected; formal general-ledger integration is not included."}</p></div>
           <Button type="button" variant="outline" onClick={exportCsv}><Download className="mr-2 size-4" />Export accountant CSV</Button>
         </div>

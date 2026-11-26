@@ -26,3 +26,9 @@ User-entered latest-entry dates are bookkeeping metadata, not new statement or v
 **Why:** The user requested a date box for the latest entry without supplying a new statement or asking to change financial values.
 
 **How to apply:** Retain uploaded statement dates separately. Never turn a date-only edit into a dated NAV observation or new cash flow.
+
+Private Equity must use the same statement columns and entry controls as Alternatives, backed by separate fund accounting records.
+
+**Why:** The user explicitly approved separate PE capital setup, detailed distributions and tax allocations rather than mixing the two investment sections.
+
+**How to apply:** Reuse the entry interface and validation contracts, preserve existing PE cash-flow history, and keep opening capital separate from cash transactions. Link or replace an existing receipt rather than recording it twice. New PE entries belong in the page's Add / update workflow; fund details provide review and corrections.

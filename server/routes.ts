@@ -142,6 +142,7 @@ import { parseBankStatement, type BankStatementExtracted } from "./bank-statemen
 import { ReportDiscrepancyReviewRequired, reviewReportDiscrepancies } from "./report-discrepancy-review";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { registerAifDistributionRoutes } from "./aif-distribution-routes";
+import { registerPrivateEquityAccounting } from "./private-equity-accounting";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
 import { parseRedemptions } from "./fund-redemption-import";
 import {
@@ -2852,6 +2853,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
 function registerBankCashRoutes(app: Express) {
   registerBankHistoryRoutes(app);
   registerAifDistributionRoutes(app);
+  registerPrivateEquityAccounting(app);
   registerFundRedemptionRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -3807,6 +3809,7 @@ export async function registerRoutes(
     kind: sifZ.enum(["FLOW", "VALUATION"]),
     date: sifZ.string(),
     amount: sifZ.number().finite(),
+    units: sifZ.number().finite().positive().optional(),
     type: sifZ.string().optional(),
     grossAmount: sifZ.number().finite().nullable().optional(),
     withholdingTax: sifZ.number().finite().nullable().optional(),
@@ -3835,7 +3838,7 @@ export async function registerRoutes(
         eq(manualAssetCashFlows.tenantId, tenantId),
         eq(manualAssetCashFlows.assetClass, assetClass),
         eq(manualAssetCashFlows.assetId, param(req, "id")),
-        eq(manualAssetCashFlows.sourceType, "MANUAL"),
+        assetClass === "PRIVATE_EQUITY" ? undefined : eq(manualAssetCashFlows.sourceType, "MANUAL"),
       );
       const [flows, valuations] = await Promise.all([
         tx.select().from(manualAssetCashFlows).where(boundary)
@@ -3874,6 +3877,9 @@ export async function registerRoutes(
     const parsed = manualLedgerBatchSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid entries" });
     for (const entry of parsed.data.entries) {
+      if (entry.units != null && (assetClass !== "PRIVATE_EQUITY" || entry.kind !== "FLOW")) {
+        return res.status(400).json({ message: "Transaction units are supported for Private Equity cash flows only" });
+      }
       if (!strictManualLedgerIsoDate(entry.date)) return res.status(400).json({ message: "Every entry date must be a real ISO calendar date" });
       const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       if (entry.date > todayIsoIst) {
@@ -3965,6 +3971,7 @@ export async function registerRoutes(
               currency: asset.currency,
               date: entry.date,
               amount: String(netAmount),
+              units: entry.units == null ? null : String(entry.units),
               type: entry.type!,
               grossAmount: income
                 ? String(grossCents! / 100)
@@ -4043,7 +4050,7 @@ export async function registerRoutes(
           eq(manualAssetCashFlows.tenantId, tenantId),
           eq(manualAssetCashFlows.assetClass, assetClass),
           eq(manualAssetCashFlows.assetId, assetId),
-          eq(manualAssetCashFlows.sourceType, "MANUAL"),
+          assetClass === "PRIVATE_EQUITY" ? undefined : eq(manualAssetCashFlows.sourceType, "MANUAL"),
         )),
         tx.select().from(assetValuationObservations).where(and(
           eq(assetValuationObservations.tenantId, tenantId),
@@ -6750,7 +6757,7 @@ export async function registerRoutes(
         await acquireStockHistoryLock(tx, tenantId);
         const protectedOwners = new Set((await loadStockHistoryLocks(tx, tenantId)).map(lock => lock.entityId).filter(Boolean));
         // Append-only AIF evidence must never be silently reassigned by name-based entity merging.
-        for (const table of [schema.aifRecords, schema.aifAttachments]) {
+        for (const table of [schema.aifRecords, schema.aifAttachments, schema.peFundRecords, schema.peFundAttachments]) {
           for (const row of await tx.select({ entityId: table.entityId }).from(table).where(_eq(table.tenantId, tenantId))) protectedOwners.add(row.entityId);
         }
 

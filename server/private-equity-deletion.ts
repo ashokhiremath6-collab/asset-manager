@@ -4,6 +4,8 @@ import {
   holdingCorrections,
   manualAssetCashFlows,
   privateEquityFunds,
+  peFundRecords,
+  peFundAttachments,
 } from "@shared/schema";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 
@@ -36,7 +38,13 @@ export async function deletePrivateEquityFundSafely(
     eq(holdingCorrections.holdingFamily, "private_equity"),
     eq(holdingCorrections.holdingId, id),
   )).limit(1);
-  if (cashFlows.length || valuations.length || corrections.length) return "has-history";
+  const accounting = await tx.select({ id: peFundRecords.id }).from(peFundRecords).where(and(
+    eq(peFundRecords.tenantId, tenantId), eq(peFundRecords.portfolioId, id),
+  )).limit(1);
+  const attachments = await tx.select({ id: peFundAttachments.id }).from(peFundAttachments).where(and(
+    eq(peFundAttachments.tenantId, tenantId), eq(peFundAttachments.portfolioId, id),
+  )).limit(1);
+  if (cashFlows.length || valuations.length || corrections.length || accounting.length || attachments.length) return "has-history";
 
   await tx.delete(privateEquityFunds).where(and(
     eq(privateEquityFunds.id, id),
