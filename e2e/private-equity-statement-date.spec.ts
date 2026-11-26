@@ -20,6 +20,7 @@ test("Private Equity replaces empty pricing columns with the saved statement dat
   });
   await page.goto("/asset-entry-menu-test.html");
   await page.getByTestId("fixture-asset").selectOption("privateEquity");
+  await page.getByRole("button", { name: "Sections", exact: true }).click();
   await expect(page.getByRole("columnheader", { name: "Latest Entry Date", exact: true })).toBeVisible();
   for (const name of ["Quantity / Units", "Average Cost", "Current Market Price"]) {
     await expect(page.getByRole("columnheader", { name, exact: true })).toHaveCount(0);

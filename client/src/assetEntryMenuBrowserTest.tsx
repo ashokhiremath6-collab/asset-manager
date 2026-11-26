@@ -12,6 +12,7 @@ import DebtFunds from "@/pages/DebtFunds";
 import FixedIncome from "@/pages/FixedIncome";
 import Alternatives from "@/pages/Alternatives";
 import PrivateEquity from "@/pages/PrivateEquity";
+import PrivateEquityDetail from "@/pages/PrivateEquityDetail";
 import PrivateInvestments from "@/pages/PrivateInvestments";
 import ForeignStocks from "@/pages/ForeignStocks";
 import InsurancePolicies from "@/pages/InsurancePolicies";
@@ -19,18 +20,27 @@ import RealEstate from "@/pages/RealEstate";
 import BankCash from "@/pages/BankCash";
 import PMS from "@/pages/PMS";
 import PMSDetail from "@/pages/PMSDetail";
-import { Router, Route } from "wouter";
+import { Router, Route, Switch } from "wouter";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import "@/index.css";
+
+function PrivateEquityFixture() {
+  const [location, setLocation] = useState("/private-equity");
+  return <Router hook={() => [location, setLocation]}><Switch>
+    <Route path="/private-equity/:id" component={PrivateEquityDetail} />
+    <Route component={PrivateEquity} />
+  </Switch></Router>;
+}
 
 const pages = {
   stocks: Portfolio, funds: MutualFunds, etfs: EquityEtfs, promoter: PromoterInvestments,
   iifl: IIFL, shortTerm: ShortTermFunds, debt: DebtFunds, fixed: FixedIncome,
-  alternatives: Alternatives, privateEquity: PrivateEquity, privateInvestments: PrivateInvestments,
+  alternatives: Alternatives, privateEquity: PrivateEquityFixture, privateInvestments: PrivateInvestments,
   lrs: ForeignStocks, insurance: InsurancePolicies, property: RealEstate, bank: BankCash,
   pms: PMS, manual: ManualPortfolio,
   alternativeDetail: () => <Router hook={() => ["/alternatives/test-alt", () => {}]}><Route path="/alternatives/:id" component={PMSDetail} /></Router>,
   pmsDetail: () => <Router hook={() => ["/pms/test-pms", () => {}]}><Route path="/pms/:id" component={PMSDetail} /></Router>,
+  privateEquityDetail: () => <Router hook={() => ["/private-equity/fund", () => {}]}><Route path="/private-equity/:id" component={PrivateEquityDetail} /></Router>,
 };
 const client = new QueryClient({ defaultOptions: { queries: {
   retry: false, queryFn: async ({ queryKey }) => (await fetch(queryKey.join("/"))).json(),

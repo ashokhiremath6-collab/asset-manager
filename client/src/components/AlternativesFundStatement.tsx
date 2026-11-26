@@ -36,10 +36,14 @@ function money(value: number | null | undefined, currency: string, nav = false) 
   }).format(value)}</span>;
 }
 
-export function AlternativesFundStatement({ investments }: {
+export function AlternativesFundStatement({ investments, detailBasePath = "/alternatives", basisText, statementDatePrefix = "As of" }: {
+  detailBasePath?: string;
+  basisText?: string;
+  statementDatePrefix?: string;
   investments: {
     id: string; name: string; entityName: string | null; category: string | null;
     purchaseDate: string | null; currency: string; irr: number | null;
+    maturityDate?: string | null;
     statement?: AlternativeFundStatement | null;
   }[];
 }) {
@@ -72,9 +76,11 @@ export function AlternativesFundStatement({ investments }: {
       <div className="space-y-1 px-4 py-3">
         <h2 id="alt-statement-title" className="font-semibold">Fund Statement</h2>
         <p id="alt-statement-basis" className="text-xs text-muted-foreground">
+          {basisText || <>
           Each row uses its latest dated valuation. Distributions are recorded net receipts through that date, including any capital paid back.
           {" "}Capital figures use the reviewed opening record and recorded movements; XIRR is the calculated net return.
           {" "}A dash means not recorded or not reliably calculable, not zero.
+          </>}
         </p>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <p className="text-xs text-muted-foreground">Use the arrows to see all 19 columns.</p>
@@ -100,13 +106,13 @@ export function AlternativesFundStatement({ investments }: {
                 <th key={label} scope="col"
                   className={`px-3 py-3 align-bottom text-xs font-semibold ${i >= 4 && i < 18 ? "min-w-28 text-right" : "text-left"}`}>
                   {label}
-                  {i === 1 && <span className="block font-normal text-muted-foreground">Latest statement date shown below</span>}
+                  {i === 1 && <span className="block font-normal text-muted-foreground">{statementDatePrefix} date shown below</span>}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {investments.map(({ id, name, entityName, category, purchaseDate, currency, irr, statement }, index) => {
+            {investments.map(({ id, name, entityName, category, purchaseDate, currency, irr, statement, maturityDate }, index) => {
               const cells = [
                 money(statement?.commitment, currency), money(statement?.called, currency),
                 money(statement?.outstanding, currency), money(statement?.returned, currency),
@@ -114,16 +120,17 @@ export function AlternativesFundStatement({ investments }: {
                 statement?.unitsHeld == null ? missing : <span data-private>{numbers.format(statement.unitsHeld)}</span>,
                 money(statement?.navPerUnit, currency, true), money(statement?.value, currency),
                 money(statement?.distributions, currency), missing, money(statement?.unrealized, currency), missing,
-                irr == null || !Number.isFinite(irr) ? missing : <span data-private>{irr.toFixed(2)}%</span>, missing,
+                irr == null || !Number.isFinite(irr) ? missing : <span data-private>{irr.toFixed(2)}%</span>,
+                maturityDate ? <span data-private>{formatAssetDate(maturityDate)}</span> : missing,
               ];
               return (
                 <tr key={id} className="border-t border-border hover:bg-muted/30" data-testid={`row-fund-statement-${id}`}>
                   <td className="px-3 py-3 align-top tabular-nums">{index + 1}</td>
                   <th scope="row" className="min-w-[14rem] px-3 py-3 text-left align-top font-normal">
-                    <Link href={`/alternatives/${id}`} className="font-semibold text-foreground underline-offset-4 hover:underline focus-visible:underline">{name}</Link>
+                    <Link href={`${detailBasePath}/${id}`} className="font-semibold text-foreground underline-offset-4 hover:underline focus-visible:underline">{name}</Link>
                     <div className="mt-0.5 text-xs text-muted-foreground">{entityName || "Unassigned"} · {currency}</div>
                     <div className="text-xs text-muted-foreground">{statement?.asOfDate
-                      ? `As of ${formatAssetDate(statement.asOfDate)}` : "Statement date not recorded"}</div>
+                      ? `${statementDatePrefix} ${formatAssetDate(statement.asOfDate)}` : "Statement date not recorded"}</div>
                   </th>
                   <td className="px-3 py-3 align-top">{category || missing}</td>
                   <td className="whitespace-nowrap px-3 py-3 align-top" data-private>{formatAssetDate(purchaseDate)}</td>

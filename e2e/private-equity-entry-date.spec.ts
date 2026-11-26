@@ -22,6 +22,7 @@ test("latest entry date saves only audited metadata and survives a reload", asyn
   const open = async () => {
     await page.goto("/asset-entry-menu-test.html");
     await page.getByTestId("fixture-asset").selectOption("privateEquity");
+    await page.getByRole("button", { name: "Sections", exact: true }).click();
   };
   await open();
   const input = page.getByTestId("input-pe-entry-date-fund");

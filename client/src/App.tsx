@@ -17,6 +17,7 @@ import MFConsolidated from "@/pages/MFConsolidated";
 import MutualFundsDetail from "@/pages/MutualFundsDetail";
 import PrivateInvestments from "@/pages/PrivateInvestments";
 import PrivateEquity from "@/pages/PrivateEquity";
+import PrivateEquityDetail from "@/pages/PrivateEquityDetail";
 import Simulations from "@/pages/Simulations";
 import SimulationDetail from "@/pages/SimulationDetail";
 import Research from "@/pages/Research";
@@ -99,6 +100,7 @@ function Router() {
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/private-investments" component={PrivateInvestments} />
         <Route path="/private-equity" component={PrivateEquity} />
+        <Route path="/private-equity/:id" component={PrivateEquityDetail} />
         <Route path="/promoter-investments" component={PromoterInvestments} />
         <Route path="/iifl" component={IIFL} />
         <Route path="/bank-cash" component={BankCash} />

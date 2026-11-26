@@ -36,6 +36,8 @@ import {
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { PrivateEquityHistoryPanel } from "@/components/PrivateEquityHistoryPanel";
+import { PrivateEquityFundStatement } from "@/components/PrivateEquityFundStatement";
+import { Link, useLocation } from "wouter";
 
 const STRATEGIES = [
   "Buyout", "Growth Equity", "Venture Capital", "Distressed", "Mezzanine",
@@ -88,6 +90,7 @@ function fmtPct(val: number | null | undefined) {
 }
 
 export default function PrivateEquity() {
+  const [, setLocation] = useLocation();
   const globalEntityFilter = useEntityFilter();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -98,7 +101,7 @@ export default function PrivateEquity() {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
   const [filterStatus, setFilterStatus] = useState<string>("all");
-  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [viewMode, setViewMode] = useState<"chevron" | "flat" | "fund-statement">("fund-statement");
   const [showImport, setShowImport] = useState(false);
   const [importParsing, setImportParsing] = useState(false);
   const [importData, setImportData] = useState<any>(null);
@@ -920,7 +923,7 @@ export default function PrivateEquity() {
       </div>
 
       {/* Filter Row */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <span className="text-sm text-muted-foreground">Filter:</span>
         {["all", ...STATUSES].map(s => (
           <Button
@@ -949,11 +952,21 @@ export default function PrivateEquity() {
           >
             <LayoutGrid className="size-3.5" /> Detailed
           </button>
+          <button
+            className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "fund-statement" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+            onClick={() => setViewMode("fund-statement")}
+            aria-pressed={viewMode === "fund-statement"}
+            data-testid="button-pe-view-fund-statement"
+          >
+            <FileSpreadsheet className="size-3.5" /> Fund Statement
+          </button>
         </div>
       </div>
 
-      {/* Funds — Chevron (default) or Detailed by Entity */}
-      {filteredFunds.length > 0 && viewMode === "chevron" ? (
+      {/* Funds — shared Fund Statement by default, with Sections and Detailed views retained. */}
+      {filteredFunds.length > 0 && viewMode === "fund-statement" ? (
+        <PrivateEquityFundStatement funds={filteredFunds} entities={entities || []} />
+      ) : filteredFunds.length > 0 && viewMode === "chevron" ? (
         <Card>
           <CardContent className="p-0">
             <ChevronHoldingsTable
@@ -973,6 +986,7 @@ export default function PrivateEquity() {
                 return {
                   id: fund.id,
                   name: fund.fundName,
+                  onClick: () => setLocation(`/private-equity/${fund.id}`),
                   subLabel: entity ? entity.name : null,
                   groupId: fund.strategy || fund.fundManager || "Other",
                   groupLabel: fund.strategy || fund.fundManager || "Other",
@@ -991,6 +1005,7 @@ export default function PrivateEquity() {
                   manualCashFlowTarget: { assetClass: "PRIVATE_EQUITY", id: fund.id, name: fund.fundName, currency: fund.currency || "INR" },
                   entityName: entity ? entity.name : null,
                   detailActions: [
+                    { label: "Open fund page", onClick: () => { window.location.href = `/private-equity/${fund.id}`; } },
                     { label: "Edit investment", onClick: () => openEdit(fund) },
                   ],
                   menuActions: [
@@ -1072,7 +1087,7 @@ export default function PrivateEquity() {
                         <TableRow key={fund.id} data-testid={`row-pe-${fund.id}`}>
                           <TableCell className="pl-6">
                             <div>
-                              <AssetSerialNumber number={serialIndex + 1} /><span className="font-medium text-sm">{fund.fundName}</span>
+                              <AssetSerialNumber number={serialIndex + 1} /><Link href={`/private-equity/${fund.id}`} className="font-medium text-sm underline-offset-4 hover:underline">{fund.fundName}</Link>
                               {fund.fundManager && <span className="text-[10px] text-muted-foreground ml-1.5">{fund.fundManager}</span>}
                             </div>
                             {fund.investmentDate && (
