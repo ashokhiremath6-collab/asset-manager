@@ -9,6 +9,12 @@ Use the supplied 19-column fund workbook as a display format, not an import sour
 
 **How to apply:** Use the latest dated valuation for each row. Derive capital figures only from a reviewed opening baseline and effective movements through that valuation date. Show recorded net receipts separately and never add linked AIF notices to their existing ledger receipts a second time. Keep unavailable values distinct from documented zeros. Do not populate realized or total gain from distributions or infer missing term dates.
 
+The user approved treating Alteria Fund II and Kotak Pre IPO's dated transactions as their complete capital history, instead of adding their overlapping opening paid/returned figures.
+
+**Why:** The saved openings contained cumulative amounts but were dated at inception; adding later calls produced ₹3.6 crore called against ₹2 crore committed. This approval concerns capital history, not independent verification of provisional income or lifetime unit allotments.
+
+**How to apply:** Restrict this read-time treatment to the individually reviewed tenant, owner and portfolio identities and unchanged conflicting openings. Preserve source records, correction/reversal chains, native currency and valuation-date cutoffs. Other funds retain their own evidence policy; never infer complete history from a matching name or from called capital equalling commitment.
+
 Open Alternatives in Fund Statement by default and give the wide table visible horizontal scroll controls. Preserve Sections and Detailed as alternatives, including when the statement fails to load.
 
 **Why:** Opening in Sections made the new format appear missing, and the user tried to find the spreadsheet columns by scrolling Detailed.

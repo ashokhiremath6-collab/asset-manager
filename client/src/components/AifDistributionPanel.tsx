@@ -14,7 +14,7 @@ import { AlertTriangle, Download, FileText, Plus, RotateCcw, Save } from "lucide
 type Option = { id: string; name: string; currency?: string; entityId?: string | null; entityName?: string | null };
 type Options = { writeReady: boolean; entities: Option[]; portfolios: Option[]; bankAccounts: BankAccountOption[] };
 type Flow = { id: string; date?: string; amount?: number; type?: string; description?: string; currency?: string };
-type Payload = { records: AifRecord[]; summary?: any; nav?: { date: string; value: number } | null; cashFlows: Flow[] };
+type Payload = { records: AifRecord[]; summary?: any; nav?: { date: string; value: number } | null; cashFlows: Flow[]; capitalBasis?: string | null };
 type Mode = "SETUP" | "DISTRIBUTION" | "TAX";
 type SetupDraft = Omit<AifSetup, "accountingPolicy"> & { accountingPolicy: AifSetup["accountingPolicy"] | "" };
 
@@ -209,6 +209,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   const setT = (key: keyof AifTax, value: any) => setTaxDraft(d => ({ ...d, [key]: value }));
 
   return <section id="aif-distribution-panel" className="scroll-mt-4 space-y-5" aria-labelledby="aif-heading">
+    {dataQuery.data?.capitalBasis && <p className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">{dataQuery.data.capitalBasis}</p>}
     {options && !options.writeReady && <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
       Recording is unavailable until the AIF database migration and security guards are installed. Draft examples do not change your records.
     </div>}

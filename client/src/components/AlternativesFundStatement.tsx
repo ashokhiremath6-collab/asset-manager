@@ -5,6 +5,8 @@ import { formatAssetDate } from "@shared/asset-date";
 import { Button } from "@/components/ui/button";
 
 export type AlternativeFundStatement = {
+  capitalBasis?: string | null;
+  unavailableReasons?: Partial<Record<"unitsAllotted" | "realized" | "totalGain" | "returned" | "netInvested", string | null>>;
   asOfDate: string | null;
   commitment: number | null;
   called: number | null;
@@ -27,6 +29,9 @@ const headers = [
 
 const numbers = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
 const missing = <span className="text-muted-foreground" title="Not recorded or not reliably calculable">—</span>;
+const unavailable = (reason?: string | null) => reason
+  ? <span className="text-muted-foreground cursor-help" tabIndex={0} title={reason} aria-label={`Unavailable: ${reason}`}>—</span>
+  : missing;
 
 function money(value: number | null | undefined, currency: string, nav = false) {
   if (value == null || !Number.isFinite(value)) return missing;
@@ -115,11 +120,11 @@ export function AlternativesFundStatement({ investments, detailBasePath = "/alte
             {investments.map(({ id, name, entityName, category, purchaseDate, currency, irr, statement, maturityDate }, index) => {
               const cells = [
                 money(statement?.commitment, currency), money(statement?.called, currency),
-                money(statement?.outstanding, currency), money(statement?.returned, currency),
-                money(statement?.netInvested, currency), missing,
+                money(statement?.outstanding, currency), statement?.returned == null ? unavailable(statement?.unavailableReasons?.returned) : money(statement.returned, currency),
+                statement?.netInvested == null ? unavailable(statement?.unavailableReasons?.netInvested) : money(statement.netInvested, currency), unavailable(statement?.unavailableReasons?.unitsAllotted),
                 statement?.unitsHeld == null ? missing : <span data-private>{numbers.format(statement.unitsHeld)}</span>,
                 money(statement?.navPerUnit, currency, true), money(statement?.value, currency),
-                money(statement?.distributions, currency), missing, money(statement?.unrealized, currency), missing,
+                money(statement?.distributions, currency), unavailable(statement?.unavailableReasons?.realized), money(statement?.unrealized, currency), unavailable(statement?.unavailableReasons?.totalGain),
                 irr == null || !Number.isFinite(irr) ? missing : <span data-private>{irr.toFixed(2)}%</span>,
                 maturityDate ? <span data-private>{formatAssetDate(maturityDate)}</span> : missing,
               ];
@@ -131,6 +136,7 @@ export function AlternativesFundStatement({ investments, detailBasePath = "/alte
                     <div className="mt-0.5 text-xs text-muted-foreground">{entityName || "Unassigned"} · {currency}</div>
                     <div className="text-xs text-muted-foreground">{statement?.asOfDate
                       ? `${statementDatePrefix} ${formatAssetDate(statement.asOfDate)}` : "Statement date not recorded"}</div>
+                    {statement?.capitalBasis && <div className="mt-1 text-xs text-muted-foreground" title={statement.capitalBasis}>Capital: complete dated history (confirmed)</div>}
                   </th>
                   <td className="px-3 py-3 align-top">{category || missing}</td>
                   <td className="whitespace-nowrap px-3 py-3 align-top" data-private>{formatAssetDate(purchaseDate)}</td>

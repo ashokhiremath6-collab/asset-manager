@@ -6079,7 +6079,7 @@ export async function registerRoutes(
             (await Promise.all(group.map(p => storage.getPmsCashFlows(p.id, tx)))).flat());
           const scope = { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: group.map(p => p.id) };
           if (includeStatement) statement = alternativesFundStatement({
-            scope, purchase, value: latest.totalValue, valuationDate: latest.asOfDate, flows,
+            tenantId, scope, purchase, value: latest.totalValue, valuationDate: latest.asOfDate, flows,
             records: group.flatMap(p => statementRecords.get(p.id) || []),
           });
           paymentCount = flows.length;

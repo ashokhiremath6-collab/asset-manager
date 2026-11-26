@@ -7,6 +7,7 @@ import { aifDistributionSchema, aifSetupSchema, aifTaxSchema, activeAifRecords, 
 import { storage } from "./storage";
 import { maskBankAccountNumber } from "@shared/bank-account-option";
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext, type TenantDbTx } from "./tenantContext";
+import { alternativesFundStatement } from "./alternatives-fund-statement";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
@@ -45,15 +46,28 @@ function handleError(res: any, error: any) {
   if (error.code === "23505") { res.status(409).json({ message: "Duplicate reference/payment or an already-corrected entry. Review the existing record and use a correction; nothing was discarded." }); return; }
   res.status(error.status || (error.name === "ZodError" ? 400 : 500)).json({ message: error.status || error.name === "ZodError" ? error.message : "AIF operation failed; no partial accounting changes were saved." });
 }
-export async function readAif(tx: TenantDbTx, tenant: string, entity: string, portfolio: string) {
-  const { nav } = await parent(tx, tenant, entity, portfolio);
+export async function readAif(tx: TenantDbTx, tenant: string, entity: string, portfolio: string, projectReviewedCapital = true) {
+  const { p, nav } = await parent(tx, tenant, entity, portfolio);
   const records = await tx.select().from(aifRecords).where(scopeWhere(tenant, entity, portfolio)).orderBy(aifRecords.createdAt);
   const flows = (await storage.getPmsCashFlows(portfolio, tx)).filter(f => !f.entityId || f.entityId === entity);
   const activeFlows = activeAifRecords(flows.map(f => ({ ...f, kind: "DISTRIBUTION", data: {}, entityId: f.entityId || "" })) as any);
   const setup = activeAifRecords(records as AifRecord[]).find(r => r.kind === "SETUP")?.data;
   const paid = setup ? setup.capitalPaid + activeFlows.filter(f => ["CONTRIBUTION", "INVESTMENT"].includes((f as any).type) && (f as any).date > setup.baselineDate)
     .reduce((n, f) => n + Number((f as any).amount), 0) : undefined;
-  return { records, summary: aifSummary(records as AifRecord[], paid), nav, cashFlows: activeFlows };
+  const summary = aifSummary(records as AifRecord[], paid);
+  // Read-only presentation; retain the existing original-evidence write guards.
+  const throughDate = flows.map(f => f.date).sort().at(-1) || null;
+  const capital = projectReviewedCapital ? alternativesFundStatement({
+    tenantId: tenant, scope: { entityId: entity, currency: p.currency || "INR", portfolioIds: [portfolio] },
+    valuationDate: throughDate, value: null,
+    purchase: { quantity: null, marketPrice: null, gainValue: null }, flows,
+    records: records as Parameters<typeof alternativesFundStatement>[0]["records"],
+  }) : null;
+  const displayedSummary = capital?.capitalBasis ? {
+    ...summary, capitalPaid: capital.called, capitalReturned: capital.returned, unreturnedCapital: capital.netInvested,
+  } : summary;
+  return { records, summary: displayedSummary, nav, cashFlows: activeFlows,
+    capitalBasis: capital?.capitalBasis ? `${capital.capitalBasis} Includes transactions through ${throughDate}.` : null };
 }
 export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: string, portfolio: string, body: any) {
   const entity = String(body.entityId || "");
@@ -90,10 +104,10 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
   const candidate = { id, tenantId: tenant, entityId: entity, portfolioId: portfolio, actorUserId: actor,
     kind, entryKind, supersedesId: previous?.id || null, identity, data, reason: body.reason || null,
     attachmentId: data.attachmentId || null, cashFlowId: null as string | null, createdAt: new Date() };
-  const before = await readAif(tx, tenant, entity, portfolio);
+  const before = await readAif(tx, tenant, entity, portfolio, false);
   const paid = kind === "SETUP" && entryKind !== "REVERSAL" ? data.capitalPaid + before.cashFlows
     .filter(f => ["INVESTMENT","CONTRIBUTION"].includes((f as any).type) && (f as any).date > data.baselineDate)
-    .reduce((sum,f) => sum + Number((f as any).amount),0) : kind === "SETUP" ? undefined : before.summary.capitalPaid;
+    .reduce((sum,f) => sum + Number((f as any).amount),0) : kind === "SETUP" ? undefined : before.summary.capitalPaid ?? undefined;
   const after = aifSummary([...rows, candidate] as AifRecord[], paid);
   if (kind !== "SETUP" && !activeAifRecords(rows as AifRecord[]).some(r => r.kind === "SETUP")) fail("Set up the reviewed capital/units baseline and accounting policy first");
   if (after.unitsHeld != null && after.unitsHeld < -0.000001) fail("Cancelled units exceed tracked units");
