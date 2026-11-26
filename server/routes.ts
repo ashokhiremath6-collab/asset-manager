@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import { dbsExchangePeer, dbsExchangeReviewError } from "@shared/dbs-exchange-review";
 import { boundedPoolQuery } from "./bounded-pool-query";
 import { loadTenantImportOwnerAliases } from "./import-owner-associations";
@@ -19497,7 +19498,8 @@ export async function registerRoutes(
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
       const isExcel = /\.(xlsx|xls|csv)$/i.test(file.originalname || "");
 
-      const PE_EXTRACTION_PROMPT = `You are a financial data extraction expert specializing in private equity fund statements.
+      const PE_EXTRACTION_PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert specializing in private equity fund statements.
 Analyze this document and extract all PE/VC fund commitment data into structured JSON.
 
 For each fund, extract:

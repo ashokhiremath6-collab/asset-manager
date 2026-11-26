@@ -5,6 +5,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 import { maskedBankIdentifierSuffix } from "@shared/bank-statement-review";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 
 export type BankStatementExtracted = {
   bankName: string | null;
@@ -28,7 +29,8 @@ const empty = (): BankStatementExtracted => ({
   latestBalance: null, documentType: null,
 });
 
-const PROMPT = `Extract account-level data from this bank account statement only. If it is not a bank statement, set documentType to "non_bank_statement" and all other values null. Never invent a value.
+const PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+Extract account-level data from this bank account statement only. If the document type is uncertain, use documentType "non_bank_statement" but retain independently readable bank-account fields for user review. Never turn investment values into bank balances. Never invent a value.
 Return strict JSON:
 {"bankName":string|null,"accountHolder":string|null,"accountNumber":string|null,"crn":string|null,"accountType":string|null,"currency":string|null,"statementStartDate":"YYYY-MM-DD"|null,"statementEndDate":"YYYY-MM-DD"|null,"balanceDate":"YYYY-MM-DD"|null,"latestBalance":number|null,"documentType":string|null}
 latestBalance is the signed closing/current balance in ordinary currency units, not credits/debits or an available limit. Preserve a negative sign for an overdraft or negative closing balance. Dates must be ISO YYYY-MM-DD.`;
@@ -82,6 +84,8 @@ export function normalizeBankStatementExtraction(raw: any): BankStatementParseRe
   };
   if (raw?.latestBalance != null && extracted.latestBalance == null) warnings.push("Closing balance could not be validated.");
   if (raw?.currency != null && extracted.currency == null) warnings.push("Currency could not be validated; enter its three-letter code.");
+  if (extracted.documentType === "non_bank_statement")
+    warnings.push("The document type is uncertain. Readable account fields are retained; confirm this is the selected bank account's statement before saving.");
   if (!extracted.balanceDate) warnings.push("Balance date was not found; review before confirming.");
   if ((!extracted.accountNumber || maskedBankIdentifierSuffix(extracted.accountNumber)) &&
       (!extracted.crn || maskedBankIdentifierSuffix(extracted.crn))) {
@@ -138,10 +142,32 @@ export async function parseBankStatement(buffer: Buffer, mimeType: string, origi
   return runStatementReadWithDeadline(budget => parseBankWithinDeadline(buffer, mimeType, originalName, budget), options?.budgetMs);
 }
 
+export function mergeBankStatementEvidence(first: BankStatementParseResult, next: BankStatementParseResult): BankStatementParseResult {
+  const extracted = { ...first.extracted };
+  const warnings = [...first.warnings, ...next.warnings];
+  for (const key of Object.keys(extracted) as Array<keyof BankStatementExtracted>) {
+    const oldValue = extracted[key], newValue = next.extracted[key];
+    if (oldValue == null) (extracted as any)[key] = newValue;
+    else if (newValue != null && key !== "documentType" && String(oldValue) !== String(newValue)) {
+      warnings.push(`Text and visual readings differ for ${key}: ${oldValue} versus ${newValue}. Check the source and confirm the field below.`);
+      if (key === "latestBalance" || key === "balanceDate") (extracted as any)[key] = null;
+    }
+  }
+  const resolved = new Set<string>();
+  if (extracted.balanceDate) resolved.add("Balance date was not found; review before confirming.");
+  if (extracted.latestBalance != null) resolved.add("Closing balance could not be validated.");
+  if (extracted.currency) resolved.add("Currency could not be validated; enter its three-letter code.");
+  if ((extracted.accountNumber && !maskedBankIdentifierSuffix(extracted.accountNumber)) ||
+      (extracted.crn && !maskedBankIdentifierSuffix(extracted.crn)))
+    resolved.add("No full account number or CRN was read. Verify the existing account before saving.");
+  return { extracted, warnings: [...new Set(warnings)].filter(warning => !resolved.has(warning)) };
+}
+
 async function parseBankWithinDeadline(buffer: Buffer, mimeType: string, originalName: string, budget: StatementReadBudget): Promise<BankStatementParseResult> {
   const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName);
   const isImage = mimeType.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(originalName);
   if (!isPdf && !isImage) throw new Error("Unsupported file type. Upload a PDF or image.");
+  let readable: BankStatementParseResult | null = null;
   try {
     if (isImage) return normalizeBankStatementExtraction(await askVision([buffer], budget, mimeType.startsWith("image/") ? mimeType : "image/png"));
     let text = "";
@@ -153,17 +179,22 @@ async function parseBankWithinDeadline(buffer: Buffer, mimeType: string, origina
     if (text.trim()) {
       const parsed = await askText(text, budget);
       const normalized = normalizeBankStatementExtraction(parsed);
-      if (normalized.extracted.documentType !== "non_bank_statement" && normalized.extracted.latestBalance != null) return normalized;
+      readable = normalized;
+      if (normalized.extracted.documentType !== "non_bank_statement" &&
+          normalized.extracted.latestBalance != null && normalized.extracted.balanceDate) return normalized;
     }
     budget.check();
     const images = pdfPages(buffer);
     budget.check();
-    if (!images.length) return { extracted: empty(), warnings: ["Could not read the statement. Upload a text PDF or clearer image."] };
-    return normalizeBankStatementExtraction(await askVision(images, budget));
+    if (!images.length) return { extracted: readable?.extracted ?? empty(),
+      warnings: [...(readable?.warnings ?? []), "Visual reading could not complete. Readable fields are retained; confirm the missing details against the source."] };
+    const visual = normalizeBankStatementExtraction(await askVision(images, budget));
+    return readable ? mergeBankStatementEvidence(readable, visual) : visual;
   } catch (error) {
     if (isStatementReadingTimeout(error) || budget.signal.aborted) throw error;
     budget.check();
     // Never include extracted values in diagnostic output.
-    return { extracted: empty(), warnings: ["Could not extract a bank statement. Please review the file and try again."] };
+    return { extracted: readable?.extracted ?? empty(),
+      warnings: [...(readable?.warnings ?? []), "Automatic reading could not complete. Readable fields are retained; check the source and confirm the missing details below."] };
   }
 }

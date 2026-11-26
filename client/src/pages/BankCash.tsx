@@ -12,7 +12,7 @@ import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { BankHistoryImport, BankHistoryDetail } from "@/components/BankStatementHistory";
 import { BankCashBridge } from "@/components/BankCashBridge";
 import { LegacyCashFixedDepositTransfer } from "@/components/LegacyCashFixedDepositTransfer";
-import { maskedBankIdentifierSuffix, reviewedBankIdentifierMatches, reviewedBankLabelMatches } from "@shared/bank-statement-review";
+import { bankLabelHasSupportingIdentity, maskedBankIdentifierSuffix, reviewedBankIdentifierMatches, reviewedBankLabelMatches } from "@shared/bank-statement-review";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -392,6 +392,12 @@ function StatementDialog({
   const [statementVerified, setStatementVerified] = useState(false);
   const targetAccount = targetAccountId ? accounts.find(item => item.id === targetAccountId && !item.legacy) : undefined;
   const bankConflict = targetAccount && !reviewedBankLabelMatches(extract.bankName, targetAccount.bankName);
+  const bankLabelReviewable = targetAccount && bankLabelHasSupportingIdentity({
+    reviewedBankName: extract.bankName, savedBankName: targetAccount.bankName,
+    reviewedAccountNumber: extract.accountNumber, savedAccountNumber: targetAccount.accountNumber,
+    reviewedOwnerId: entityId, savedOwnerId: targetAccount.entityId,
+    reviewedCurrency: extract.currency, savedCurrency: targetAccount.currency,
+  });
   const accountConflict = targetAccount && !reviewedBankIdentifierMatches(extract.accountNumber, targetAccount.accountNumber);
   const crnConflict = targetAccount && !reviewedBankIdentifierMatches(extract.crn, targetAccount.crn);
   const currencyConflict = targetAccount && extract.currency?.trim() &&
@@ -400,7 +406,7 @@ function StatementDialog({
     extract.statementStartDate > extract.statementEndDate;
   const reviewError = dateConflict ? "Statement start cannot be after statement end."
     : targetAccountId && !targetAccount ? "This account is no longer available. Reopen the review from Bank Cash."
-    : bankConflict ? "The statement bank differs from the selected account. Check the statement and select the correct bank account."
+    : bankConflict && !bankLabelReviewable ? "The statement bank differs from the selected account. Check the bank, full account number, owner and currency, or choose the correct existing account. Readable fields are retained."
     : accountConflict ? "The reviewed account number does not match. Check the original statement or choose the right account."
     : crnConflict ? "The reviewed CRN does not match the saved account. Check it against the original statement."
     : currencyConflict ? "The reviewed currency does not match the saved account."
@@ -680,11 +686,17 @@ function StatementDialog({
               </div>
             </div>
 
+            {bankConflict && bankLabelReviewable && <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+              The source bank heading “{extract.bankName}” differs from “{targetAccount?.bankName}”.
+              The full account number, selected owner and currency match. Confirm below only if this is the same bank account.
+              Saving keeps the existing bank name; it does not create or merge accounts.
+            </p>}
             {reviewError && <p role="alert" className="text-sm text-destructive">{reviewError}</p>}
             {targetAccount && destinationReviewed && (
               <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
                 <input type="checkbox" className="mt-1" checked={statementVerified} onChange={event => setStatementVerified(event.target.checked)} />
                 I verified the selected account, closing balance and balance date against the complete statement.
+                {bankConflict && bankLabelReviewable ? " I also confirm that the different bank heading refers to this same account." : ""}
               </label>
             )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">

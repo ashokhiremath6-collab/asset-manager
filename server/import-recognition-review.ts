@@ -11,20 +11,25 @@ const nameFields = ["companyName", "fundName", "instrumentName", "propertyName",
 const labelFields = ["category", "subCategory", "subcategory", "instrumentType", "assetType"];
 const identifierFields = ["isin", "schemeCode", "ticker", "symbol", "policyNumber"];
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const identifierText = (value: unknown) => text(value).replace(/\s+/g, "").toUpperCase();
+const matchingIdentifiers = (source: RecognitionRecord, saved: RecognitionRecord) =>
+  identifierFields.filter(field => identifierText(source[field]) &&
+    identifierText(source[field]) === identifierText(saved[field]));
 
 /** Suggestions never select a record or change economics on their own. */
 export function planRecognitionReview(body: any, catalog: RecognitionRecord[], routePath = "") {
   const result = structuredClone(body);
   const issues: RecognitionIssue[] = [];
   const edits = new Map<string, Edit>();
-  const walk = (node: any, path: string) => {
+  const walk = (node: any, path: string, inheritedOwner = "", inheritedCurrency = "") => {
     if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) { node.forEach((row, index) => walk(row, `${path}[${index}]`)); return; }
+    if (Array.isArray(node)) { node.forEach((row, index) => walk(row, `${path}[${index}]`, inheritedOwner, inheritedCurrency)); return; }
     // The native signed review owns these fields. Never rewrite its receipt.
     if (Object.keys(node).some(key => /(?:session|receipt|token)/i.test(key) && node[key]) ||
       (node.importAction === "update" && node.targetFundId)) return;
-    const owner = text(node.entityId ?? node.selectedEntityId ?? node.assignedEntityId);
-    const currency = text(node.currency).toUpperCase();
+    const hasOwner = ["entityId", "selectedEntityId", "assignedEntityId"].some(key => Object.hasOwn(node, key));
+    const owner = hasOwner ? text(node.entityId ?? node.selectedEntityId ?? node.assignedEntityId) : inheritedOwner;
+    const currency = text(node.currency).toUpperCase() || inheritedCurrency;
     const scope = catalog.filter(record =>
       (!owner || !record.entityId || record.entityId === owner) &&
       (!currency || !record.currency || text(record.currency).toUpperCase() === currency));
@@ -38,8 +43,8 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
       if (names) {
         // A different authoritative identifier is not a spelling variation.
         rows = scope.filter(record => !identifierFields.some(key =>
-          text(node[key]) && text(record[key]) &&
-          text(node[key]).toUpperCase() !== text(record[key]).toUpperCase()));
+          identifierText(node[key]) && identifierText(record[key]) &&
+          identifierText(node[key]) !== identifierText(record[key])));
       }
       if (identifier) {
         // Offer IDs only alongside a matching investment name, never an
@@ -57,8 +62,8 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
       // Deterministic casing/punctuation differences need no approval.
       const exact = options.filter(value => importNamesEqual(source, value));
       if (exact.length === 1 && !identifier) { node[field] = exact[0]; continue; }
-      const identifierNames = names && text(node.isin)
-        ? rows.filter(record => text(record.isin).toUpperCase() === text(node.isin).toUpperCase()).map(record => text(record[field])).filter(Boolean)
+      const identifierNames = names
+        ? rows.filter(record => matchingIdentifiers(node, record).length).map(record => text(record[field])).filter(Boolean)
         : [];
       const suggested = names
         ? [...new Set([...identifierNames, ...suggestImportNames(source, options, value => value).map(match => match.record)])]
@@ -76,17 +81,24 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
           : names ? "This heading may refer to an existing investment. Select its saved heading, or keep the document's heading as distinct. Normal update and duplicate checks still apply."
             : options.length ? "This classification is unfamiliar here. Choose an existing label or explicitly retain the document's label. No investment is moved to another asset class."
               : "No saved classification is available to suggest. Confirm the document's label; the usual validation still applies and this does not move an investment to another asset class.",
-        choices: [...values].map(([id, label]) => ({ id, label })),
+        choices: [...values].map(([id, label]) => {
+          const candidates = rows.filter(record => text(record[field]) === label);
+          const matched = [...new Set(candidates.flatMap(record => matchingIdentifiers(node, record)))];
+          return { id, label, ...(matched.length ? {
+            detail: `Matching identifiers: ${matched.join(", ")}. Check the source and confirm this association; no transactions or ownership are changed by this choice.`,
+          } : {}) };
+        }),
       });
       edits.set(key, { row: node, field, values });
     }
     for (const [key, child] of Object.entries(node)) {
-      if (!key.startsWith("_")) walk(child, path ? `${path}.${key}` : key);
+      if (!key.startsWith("_")) walk(child, path ? `${path}.${key}` : key, owner, currency);
     }
   };
   walk(result, "");
   return { body: result, issues, apply(decisions: RecognitionDecisions) {
-    const evidence: Array<{ field: string; context: string; before: string; after: string }> = [];
+    const evidence: Array<{ field: string; context: string; before: string; after: string;
+      sourceIdentifiers: Record<string, string> }> = [];
     if (Object.keys(decisions).length !== issues.length) throw new Error("Review every highlighted item.");
     for (const issue of issues) {
       const decision = decisions[issue.key];
@@ -94,7 +106,9 @@ export function planRecognitionReview(body: any, catalog: RecognitionRecord[], r
       const value = decision === "__keep" && issue.allowKeep ? issue.source : edit.values.get(decision);
       if (!value) throw new Error("Select one of the displayed choices for each item.");
       edit.row[edit.field] = value;
-      evidence.push({ field: issue.field, context: issue.context, before: issue.source, after: value });
+      evidence.push({ field: issue.field, context: issue.context, before: issue.source, after: value,
+        sourceIdentifiers: Object.fromEntries(identifierFields.filter(field => text(edit.row[field]))
+          .map(field => [field, text(edit.row[field])])) });
     }
     return { body: result, evidence };
   } };

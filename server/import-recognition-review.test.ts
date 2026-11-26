@@ -8,6 +8,32 @@ const catalog = [{ fundName: "Example Growth Fund", category: "Equity", isin: "I
 const source = { funds: [{ fundName: "Example Growth Fnd", category: "Shares", isin: "INF000A01010",
   entityId: "owner", currency: "INR", units: 12.34, currentValue: 9876.54 }] };
 
+test("scheme and policy identifiers support renamed headings without relying on spelling similarity", () => {
+  for (const field of ["schemeCode", "policyNumber", "ticker", "symbol"]) {
+    const plan = planRecognitionReview({ funds: [{ fundName: "Entirely different document title",
+      [field]: " id123 ", entityId: "owner", currency: "INR" }] }, [{
+      fundName: "Existing recognised heading", [field]: "ID123", entityId: "owner", currency: "INR",
+    }]);
+    const issue = plan.issues.find(issue => issue.field === "fundName")!;
+    assert.ok(issue, `Missing identifier-backed clarification for ${field}`);
+    assert.equal(issue.choices[0].label, "Existing recognised heading");
+    assert.match(issue.choices[0].detail!, /Matching identifiers/);
+    assert.equal(plan.body.funds[0].fundName, "Entirely different document title");
+  }
+});
+
+test("nested rows inherit selected owner and currency rather than suggesting another owner's position", () => {
+  const plan = planRecognitionReview({ entityId: "owner", currency: "USD", holdings: [{
+    fundName: "Different issuer heading", schemeCode: "CODE",
+  }] }, [
+    { fundName: "Correct existing fund", schemeCode: "CODE", entityId: "owner", currency: "USD" },
+    { fundName: "Another owner's fund", schemeCode: "CODE", entityId: "other", currency: "USD" },
+    { fundName: "Different currency fund", schemeCode: "CODE", entityId: "owner", currency: "INR" },
+  ]);
+  const issue = plan.issues.find(issue => issue.field === "fundName")!;
+  assert.deepEqual(issue.choices.map(choice => choice.label), ["Correct existing fund"]);
+});
+
 test("names and classifications are explicit choices; economics and source body remain unchanged", () => {
   const original = structuredClone(source);
   const plan = planRecognitionReview(source, catalog);

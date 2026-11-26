@@ -1,4 +1,5 @@
 import { PDFParse } from "pdf-parse";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
@@ -428,7 +429,8 @@ function extractHoldingsSection(text: string): string {
   return headerContext + "\n...\n" + text.substring(startIdx);
 }
 
-const AI_PDF_PROMPT = `You are a financial data extraction expert. Analyze this raw text extracted from a PDF portfolio/holdings statement and extract all holdings data into structured JSON.
+const AI_PDF_PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert. Analyze this raw text extracted from a PDF portfolio/holdings statement and extract all holdings data into structured JSON.
 
 Extract EVERY stock/company holding. For each holding, extract:
 - companyName: The company/stock name (clean it up, use proper casing)

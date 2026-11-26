@@ -3,13 +3,11 @@ name: Import name variations
 description: User-required recognition of minor investment and owner name variations without duplicate creation or unsafe financial merges.
 ---
 
-Interactive review of unfamiliar names, categories, identifiers and document layouts is the normal recovery path. Preserve readable extracted data and ask where it belongs; do not substitute a blanket block or mandatory manual transcription.
+Across every statement reader, interactive review of unfamiliar names, categories, identifiers and document layouts is the normal recovery path. Check other identifiers before treating a name/title mismatch as a different entity. Preserve readable extracted data and ask where it belongs; do not substitute a blanket block or mandatory manual transcription.
 
 Try layout-preserving or visual reading when PDF text loses column meaning or essential valuation fields. Do not route an Alternatives valuation through PMS-only document acceptance or cash-flow completeness requirements.
 
-**Why:** The user reiterated on 2026-11-26 that public users must resolve statement variations without repeated backend fixes; PDF drawing order can reverse total NAV and per-unit NAV.
-
-**Why:** The user repeated that third-party users must be able to resolve recognition discrepancies themselves within the upload workflow. Manual-entry recovery alone does not meet that requirement.
+**Why:** The user reiterated on 2026-11-26 that this applies beyond Alternatives: public users must resolve statement variations without repeated backend fixes. PDF drawing order can also reverse total NAV and per-unit NAV. Manual-entry recovery alone does not meet the requirement.
 
 **How to apply:** Show proposed associations and conflicting clues, permit explicit correction/confirmation, and audit the decision. Stop unsafe duplicate or destructive overwrite operations with their specific consequences, while keeping tenant/access and essential-data safeguards. Use manual transcription only when essential source details really cannot be read.
 

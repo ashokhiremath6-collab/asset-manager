@@ -1,4 +1,5 @@
 import { PDFParse } from "pdf-parse";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import { openai } from "./replit_integrations/image/client";
 import type {
   WealthGroup,
@@ -73,7 +74,8 @@ export type DbsCompletion = (
 
 export type DbsExtractionClock = { now: () => number };
 
-const PROMPT = `Extract this supported DBS investment holdings report into JSON.
+const PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+Extract this supported DBS investment holdings report into JSON.
 
 The input is either:
 - a DBS Wealth Register Report, or

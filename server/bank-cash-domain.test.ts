@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { reviewedBankLabelMatches } from "@shared/bank-statement-review";
+import { bankLabelHasSupportingIdentity, reviewedBankLabelMatches } from "@shared/bank-statement-review";
 import {
   bankParseSessionBelongsTo,
   convertBankCashRowsToInr,
@@ -34,6 +34,19 @@ test("Kotak account-type suffixes do not create a false bank mismatch", () => {
   assert.equal(reviewedBankLabelMatches(statementBank, "Kotak Mahindra Bank Limited - Current Account"), true);
   assert.equal(reviewedBankLabelMatches(statementBank, "ICICI Bank Ltd-Savings"), false);
   assert.equal(reviewedBankLabelMatches(statementBank, "Kotak Securities"), false);
+});
+
+test("changed bank headings need full account, owner and currency corroboration before user confirmation", () => {
+  const identity = { reviewedAccountNumber: "1234-5678", savedAccountNumber: "12345678",
+    reviewedBankName: "Example Bank New Division", savedBankName: "Example Bank Ltd",
+    reviewedOwnerId: "owner", savedOwnerId: "owner", reviewedCurrency: "inr", savedCurrency: "INR" };
+  assert.equal(bankLabelHasSupportingIdentity(identity), true);
+  for (const change of [
+    { reviewedAccountNumber: "XXXX5678" }, { reviewedAccountNumber: "" },
+    { reviewedAccountNumber: "87654321" }, { reviewedOwnerId: "other" },
+    { reviewedOwnerId: "" }, { reviewedCurrency: "USD" }, { reviewedCurrency: "" },
+    { reviewedBankName: "Completely Different Bank" },
+  ]) assert.equal(bankLabelHasSupportingIdentity({ ...identity, ...change }), false);
 });
 
 test("latest bank balance is selected by balance date then insertion time", () => {

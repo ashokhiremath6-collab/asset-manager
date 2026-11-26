@@ -25,3 +25,22 @@ export function reviewedBankLabelMatches(reviewed: string | null, saved: string)
   const kotakLabel = /^(?:KOTAKBANK|KOTAKMAHINDRABANK)(?:LTD|LIMITED)?(?:(?:SAVINGS|CURRENT)(?:ACCOUNT)?)?$/;
   return kotakLabel.test(actual) && kotakLabel.test(expected);
 }
+
+/** A changed bank heading is reviewable, not an automatic bank/account merge. */
+export function bankLabelHasSupportingIdentity(input: {
+  reviewedBankName?: string | null; savedBankName?: string | null;
+  reviewedAccountNumber?: string | null; savedAccountNumber?: string | null;
+  reviewedOwnerId?: string | null; savedOwnerId?: string | null;
+  reviewedCurrency?: string | null; savedCurrency?: string | null;
+}): boolean {
+  const account = compact(input.reviewedAccountNumber);
+  const bankWords = (value?: string | null) => (value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ")
+    .split(" ").filter(word => word && !["BANK", "LTD", "LIMITED", "INDIA", "PRIVATE", "PVT",
+      "SAVINGS", "CURRENT", "ACCOUNT", "THE", "OF"].includes(word));
+  const savedWords = new Set(bankWords(input.savedBankName));
+  const relatedHeading = bankWords(input.reviewedBankName).some(word => savedWords.has(word));
+  return relatedHeading && !!account && !maskedBankIdentifierSuffix(account) &&
+    account === compact(input.savedAccountNumber) &&
+    !!input.reviewedOwnerId && input.reviewedOwnerId === input.savedOwnerId &&
+    !!compact(input.reviewedCurrency) && compact(input.reviewedCurrency) === compact(input.savedCurrency);
+}

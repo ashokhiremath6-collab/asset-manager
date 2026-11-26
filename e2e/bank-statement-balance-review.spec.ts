@@ -1,17 +1,19 @@
 import { expect, test } from "@playwright/test";
 
-for (const extraction of ["masked", "blank", "saved Kotak alias"] as const) {
+for (const extraction of ["masked", "blank", "saved Kotak alias", "supported bank heading"] as const) {
   test(`verified ${extraction} statement review updates the existing bank balance`, async ({ page }) => {
     test.setTimeout(60_000);
     const account = {
       id: "bank-1", legacy: false,
-      bankName: extraction === "saved Kotak alias" ? "Kotak Bank Ltd.-Savings" : "Kotak Mahindra Bank Ltd.",
+      bankName: extraction === "saved Kotak alias" ? "Kotak Bank Ltd.-Savings"
+        : extraction === "supported bank heading" ? "Kotak Mahindra Banking Division" : "Kotak Mahindra Bank Ltd.",
       accountNumber: "120023456789", accountNumberMasked: "••••6789", crn: "100200330",
       entityId: "owner", entityName: "Test Owner", accountType: "Current",
       currency: "INR", latestBalance: "12500.00", balanceDate: "2026-09-30",
     };
     const otherBank = { ...account, id: "bank-2", bankName: "ICICI Bank Ltd-Savings" };
     const hasAmbiguousNumber = extraction === "saved Kotak alias";
+    const hasFullNumber = hasAmbiguousNumber || extraction === "supported bank heading";
     const writes: unknown[] = [];
     await page.route("**/api/**", route => {
       const request = route.request();
@@ -23,7 +25,7 @@ for (const extraction of ["masked", "blank", "saved Kotak alias"] as const) {
       if (path === "/api/bank-cash/statement/parse") return route.fulfill({ json: {
         sessionId: "session", warnings: ["No full account number or CRN was read."],
         candidateAccountId: null,
-        extracted: extraction === "blank" ? {} : hasAmbiguousNumber ? {
+        extracted: extraction === "blank" ? {} : hasFullNumber ? {
           bankName: "Kotak Mahindra Bank Ltd.", accountNumber: account.accountNumber, currency: "INR",
           statementStartDate: "2026-10-01", statementEndDate: "2026-10-31",
           latestBalance: "9001.23", balanceDate: "2026-10-31",
@@ -66,9 +68,12 @@ for (const extraction of ["masked", "blank", "saved Kotak alias"] as const) {
     await openStatement(row);
     await expect(save).toBeDisabled();
     await dialog.getByRole("button", { name: /^Selected: Kotak/ }).click();
-    await expect(dialog.getByLabel("Bank name *")).toHaveValue(account.bankName);
-    await expect(dialog.getByLabel("Latest balance *")).toHaveValue(hasAmbiguousNumber ? "9001.23" : "");
-    await expect(dialog.getByLabel("Balance date *")).toHaveValue(hasAmbiguousNumber ? "2026-10-31" : "");
+    await expect(dialog.getByLabel("Bank name *")).toHaveValue(extraction === "supported bank heading"
+      ? "Kotak Mahindra Bank Ltd." : account.bankName);
+    if (extraction === "supported bank heading")
+      await expect(dialog.getByRole("status")).toContainText("full account number, selected owner and currency match");
+    await expect(dialog.getByLabel("Latest balance *")).toHaveValue(hasFullNumber ? "9001.23" : "");
+    await expect(dialog.getByLabel("Balance date *")).toHaveValue(hasFullNumber ? "2026-10-31" : "");
     if (extraction === "masked") {
       await expect(dialog.getByRole("alert")).toHaveText("Statement start cannot be after statement end.");
       await dialog.getByLabel("Statement start").fill("2026-10-01");

@@ -6,6 +6,8 @@ import { tmpdir } from "os";
 import { extractRohaFirstPage, scopeRohaSummary } from "./roha-first-page";
 import { extractMastertrustSnapshot, readPmsPdfLayout } from "./mastertrust-snapshot";
 import { runPmsReadWithDeadline } from "./pms-reading-deadline";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
+import { assetDateToIso } from "@shared/asset-date";
 import { ALTERNATIVE_VALUATION_PROMPT, alternativeValuationResult, mergeAlternativeValuation } from "./alternative-valuation-extraction";
 
 /**
@@ -76,7 +78,8 @@ export interface ScreenshotParseResult {
   sourceTotalCount: number | null;
 }
 
-const EXTRACTION_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of a stock portfolio / holdings statement and extract all holdings data into structured JSON.
+const EXTRACTION_PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert. Analyze this screenshot of a stock portfolio / holdings statement and extract all holdings data into structured JSON.
 
 Extract EVERY stock/company/fund holding visible in the image. For each holding, extract as many of these fields as you can find:
 
@@ -308,7 +311,8 @@ export interface PmsStatementParseResult {
   errors: string[];
 }
 
-const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. Extract headline figures from this PMS (Portfolio Management Service) statement or equity register.
+const PMS_STATEMENT_PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert. Extract headline figures from this PMS (Portfolio Management Service) statement or equity register.
 
 ROHA PERFORMANCE APPRAISAL: use its first-page account summary only. Ignore all internal securities trades. Return portfolioInceptionDate, netCapital (Net Capital In (+) / Out (-)), and incomeReceived separately; net capital is NOT initial investment. Returns are time-weighted: put the portfolio's since-inception percentage in rSI and return irrPct:null. Income Received and reinvested dividends are NOT investor payouts. Extract only explicitly dated dividends paid out to the client as DISTRIBUTION, with investorPayout:true; otherwise capitalFlows:[].
 
@@ -668,7 +672,7 @@ async function parsePmsStatementWithinDeadline(
   if (verifiedWallfortTotal) capitalEvidence.warnings.push(
     "Wallfort's complete Grand Total omits the gain cell. Unrealised gain was calculated from reconciled section totals and the printed Grand Total cost and market value; it is not contributed capital.",
   );
-  const invested = capitalEvidence.initialInvestment;
+  let invested = capitalEvidence.initialInvestment;
   const currentValue = coerceNum(parsed?.currentValue);
   const irrPct = coerceNum(parsed?.irrPct);
 
@@ -681,8 +685,11 @@ async function parsePmsStatementWithinDeadline(
 
   const isPmsDocument: boolean = parsed?.isPmsDocument === true;
 
-  // Hard-block: AI explicitly says this is not a PMS document
-  if (!isPmsDocument) {
+  // Classification uncertainty must not erase independently readable account
+  // evidence. The signed report warning requires explicit native review.
+  const needsClassificationReview = !isPmsDocument && (currentValue != null ||
+    capitalEvidence.holdingsCost != null || !!assetDateToIso(parsed?.asOfDate));
+  if (!isPmsDocument && !needsClassificationReview) {
     return empty(
       ["This does not appear to be a PMS statement. Please upload the statement or equity register issued by your PMS fund manager (e.g. Girik, Marcellus, ASK, MOAMC)."],
       "non_pms",
@@ -690,6 +697,16 @@ async function parsePmsStatementWithinDeadline(
   }
 
   const errors: string[] = [];
+  if (needsClassificationReview) {
+    const warning = "The document type could not be confirmed as PMS. Readable valuation fields are retained. Confirm the source belongs to this PMS investment before saving; no contributions or transaction history will be imported from this uncertain classification.";
+    errors.push(warning);
+    capitalEvidence.reportWarnings = [...(capitalEvidence.reportWarnings ?? []), warning];
+    // A document-type confirmation must not approve a new capital baseline or
+    // transactions inferred from an unfamiliar report.
+    invested = null;
+    capitalEvidence.initialInvestment = null;
+    capitalEvidence.initialInvestmentLabel = null;
+  }
   errors.push(...capitalEvidence.warnings);
   errors.push(...verifiedReportWarnings);
   const valuationError = validatePmsValuation(capitalEvidence, currentValue);
@@ -712,7 +729,7 @@ async function parsePmsStatementWithinDeadline(
 
   // Normalize + validate any extracted capital-flow rows (drops unusable ones).
   const { normalizeExtractedCapitalFlows } = await import("./pms-capital-flows");
-  const normalizedFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows);
+  const normalizedFlows = normalizeExtractedCapitalFlows(needsClassificationReview ? [] : parsed?.capitalFlows);
   const capitalFlows = historyReview?.flows ?? normalizedFlows.flows;
   capitalEvidence.cashFlowEvidence = historyReview ?? { flows: capitalFlows, droppedRows: normalizedFlows.dropped };
   if (parsed?.rohaSummary) capitalEvidence.cashFlowEvidence = {
@@ -736,7 +753,7 @@ async function parsePmsStatementWithinDeadline(
     r5y: normPct(parsed?.r5y),
     rSI,
     capitalFlows,
-    documentType: "pms_statement",
+    documentType: needsClassificationReview ? "pms_review_required" : "pms_statement",
     errors,
   };
 }
@@ -762,7 +779,8 @@ export interface IiflStatementParseResult {
   errors: string[];
 }
 
-const IIFL_STATEMENT_PROMPT = `You are a financial data extraction expert. This is an IIFL / 360 ONE account statement or portfolio holdings report.
+const IIFL_STATEMENT_PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert. This is an IIFL / 360 ONE account statement or portfolio holdings report.
 
 Extract ALL individual equity/stock/security positions as a JSON array of objects. Each holding object must have:
 - name: The company / security name (string, required)

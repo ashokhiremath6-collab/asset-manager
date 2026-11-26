@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { PDFParse } from "pdf-parse";
+import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
@@ -84,7 +85,8 @@ const PARSER_VERSION = "3.5.2";
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
 // ---------------------------------------------------------------------------
 
-const PROMPT = `You are a financial data extraction expert specializing in Indian broker trade confirmations.
+const PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
+You are a financial data extraction expert specializing in Indian broker trade confirmations.
 You will receive raw text (or a row matrix) from a broker document. The layout, headings, and column names will vary across brokers — do NOT assume any fixed header names or column order.
 
 Extract and return strict JSON with the following top-level fields:
