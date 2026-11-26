@@ -94,6 +94,11 @@ export function AlternativeDocumentReview({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const editedFields = useRef(new Set<string>());
+  const editValue = (key: keyof ReviewValues, value: string) => {
+    editedFields.current.add(key);
+    setValues(old => ({ ...old, [key]: value }));
+  };
   const symbol = portfolio?.currency === "USD" ? "$" : portfolio?.currency === "EUR" ? "€" : portfolio?.currency === "GBP" ? "£" : "₹";
 
   useEffect(() => {
@@ -105,6 +110,7 @@ export function AlternativeDocumentReview({
     setPassword("");
     setDraft(null);
     setValues(blankReview(portfolio?.id || ""));
+    editedFields.current.clear();
     if (draftId) {
       setBusy("read");
       apiRequest("GET", `/api/import-drafts/${encodeURIComponent(draftId)}`)
@@ -126,6 +132,7 @@ export function AlternativeDocumentReview({
   ).filter(Boolean), [draft?.issues]);
 
   const readSavedDraft = async (id: string, version: number, passwordOverride?: string) => {
+    const startedWith = { ...values };
     setBusy("read");
     setError("");
     try {
@@ -136,7 +143,12 @@ export function AlternativeDocumentReview({
       const result = await responseJson(response);
       const updated = (result.draft || result) as ImportDraft;
       setDraft(updated);
-      setValues(initialReview(updated, values.portfolioId || portfolio?.id || ""));
+      setAcknowledged(false);
+      const extracted = initialReview(updated, values.portfolioId || portfolio?.id || "");
+      setValues(current => Object.fromEntries(Object.entries(extracted).map(([key, value]) => [
+        key, editedFields.current.has(key) || current[key as keyof ReviewValues] !== startedWith[key as keyof ReviewValues]
+          ? current[key as keyof ReviewValues] : value,
+      ])) as ReviewValues);
       setPassword("");
       setNotice("Saved source read. Check the extracted values and correct anything needed.");
     } catch (err) {
@@ -301,12 +313,17 @@ export function AlternativeDocumentReview({
               </div>
               {notice && <p role="status" className="rounded-md bg-emerald-600/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">{notice}</p>}
               {issueText.length > 0 && <div className="space-y-1 rounded-md border border-amber-600/25 bg-amber-600/5 p-3 text-sm"><p className="font-medium">Items to check</p>{issueText.map((text, index) => <p key={index} className="text-muted-foreground">{text}</p>)}</div>}
+              {busy === null && draft.status !== "APPLIED" && <div className="space-y-1">
+                <Label htmlFor="alternative-retry-password">File password <span className="font-normal text-muted-foreground">(if needed)</span></Label>
+                <Input id="alternative-retry-password" type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} />
+                <p className="text-xs text-muted-foreground">For a protected source, enter its password and choose Read source again. No re-upload is needed; the password is not saved.</p>
+              </div>}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1 sm:col-span-2"><Label htmlFor="alt-review-date">Valuation date *</Label><Input id="alt-review-date" type="text" placeholder="DD-MM-YYYY" value={assetDateInputValue(values.asOfDate)} onChange={event => setValues(old => ({ ...old, asOfDate: event.target.value }))} /></div>
-                <div className="space-y-1"><Label htmlFor="alt-review-current">Current value ({symbol}) *</Label><Input id="alt-review-current" inputMode="decimal" placeholder="Enter value" value={values.currentValue} onChange={event => setValues(old => ({ ...old, currentValue: event.target.value }))} /></div>
-                <div className="space-y-1"><Label htmlFor="alt-review-invested">Invested / cost ({symbol})</Label><Input id="alt-review-invested" inputMode="decimal" placeholder="Not provided" value={values.invested} onChange={event => setValues(old => ({ ...old, invested: event.target.value }))} /></div>
-                <div className="space-y-1"><Label htmlFor="alt-review-irr">Stated XIRR (%)</Label><Input id="alt-review-irr" inputMode="decimal" placeholder="Not provided" value={values.irrPct} onChange={event => setValues(old => ({ ...old, irrPct: event.target.value }))} /></div>
-                <div className="space-y-1"><Label htmlFor="alt-review-rsi">Reported annualized return (%)</Label><Input id="alt-review-rsi" inputMode="decimal" placeholder="Not provided" value={values.rSI} onChange={event => setValues(old => ({ ...old, rSI: event.target.value }))} /></div>
+                <div className="space-y-1 sm:col-span-2"><Label htmlFor="alt-review-date">Valuation date *</Label><Input id="alt-review-date" type="text" placeholder="DD-MM-YYYY" value={assetDateInputValue(values.asOfDate)} onChange={event => editValue("asOfDate", event.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="alt-review-current">Current value ({symbol}) *</Label><Input id="alt-review-current" inputMode="decimal" placeholder="Enter value" value={values.currentValue} onChange={event => editValue("currentValue", event.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="alt-review-invested">Invested / cost ({symbol})</Label><Input id="alt-review-invested" inputMode="decimal" placeholder="Not provided" value={values.invested} onChange={event => editValue("invested", event.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="alt-review-irr">Stated XIRR (%)</Label><Input id="alt-review-irr" inputMode="decimal" placeholder="Not provided" value={values.irrPct} onChange={event => editValue("irrPct", event.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="alt-review-rsi">Reported annualized return (%)</Label><Input id="alt-review-rsi" inputMode="decimal" placeholder="Not provided" value={values.rSI} onChange={event => editValue("rSI", event.target.value)} /></div>
               </div>
               <label className="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-3 text-sm">
                 <input type="checkbox" className="mt-0.5 accent-primary" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />

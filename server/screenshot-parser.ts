@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import { extractRohaFirstPage, scopeRohaSummary } from "./roha-first-page";
 import { extractMastertrustSnapshot, readPmsPdfLayout } from "./mastertrust-snapshot";
 import { runPmsReadWithDeadline } from "./pms-reading-deadline";
+import { ALTERNATIVE_VALUATION_PROMPT, alternativeValuationResult, mergeAlternativeValuation } from "./alternative-valuation-extraction";
 
 /**
  * Renders the first `maxPages` pages of a PDF buffer to PNG images using the
@@ -382,9 +383,10 @@ export async function parsePmsStatement(
   mimeType: string,
   originalName?: string,
   expectedFundName?: string,
+  documentKind: "PMS" | "ALTERNATIVES" = "PMS",
 ): Promise<PmsStatementParseResult> {
   return runPmsReadWithDeadline(signal =>
-    parsePmsStatementWithinDeadline(buffer, mimeType, originalName, expectedFundName, signal));
+    parsePmsStatementWithinDeadline(buffer, mimeType, originalName, expectedFundName, signal, documentKind));
 }
 
 async function parsePmsStatementWithinDeadline(
@@ -393,7 +395,10 @@ async function parsePmsStatementWithinDeadline(
   originalName: string | undefined,
   expectedFundName: string | undefined,
   deadlineSignal: AbortSignal,
+  documentKind: "PMS" | "ALTERNATIVES",
 ): Promise<PmsStatementParseResult> {
+  const alternative = documentKind === "ALTERNATIVES";
+  const statementPrompt = alternative ? ALTERNATIVE_VALUATION_PROMPT : PMS_STATEMENT_PROMPT;
   const requestOptions = (signal?: AbortSignal) => ({
     signal: signal ? AbortSignal.any([deadlineSignal, signal]) : deadlineSignal,
     maxRetries: 0,
@@ -436,7 +441,7 @@ async function parsePmsStatementWithinDeadline(
           {
             role: "user",
             content: [
-              { type: "text", text: PMS_STATEMENT_PROMPT },
+              { type: "text", text: statementPrompt },
               { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
             ],
           },
@@ -451,9 +456,10 @@ async function parsePmsStatementWithinDeadline(
         ? "Statement extraction exceeded its response budget. No figures were accepted; retry with the complete original statement."
         : "Could not read the statement figures from the image. Try a clearer screenshot."]);
       parsed = scopeRohaSummary(readPmsExtractionJson(response));
-      if (parsed?.isPmsDocument && !parsed.rohaSummary) historyReview = await readHistory([buffer], mediaType);
+      if (!alternative && parsed?.isPmsDocument && !parsed.rohaSummary) historyReview = await readHistory([buffer], mediaType);
     } else if (isPdf) {
       let pdfPageCount = 0;
+      let alternativeNeedsVisualCheck = false;
       let renderedPages: Buffer[] | null = null;
       const completeImages = async () => {
         if (!pdfPageCount) throw new Error("Could not verify the complete PDF page count.");
@@ -468,7 +474,7 @@ async function parsePmsStatementWithinDeadline(
         const p = new PDFParse({ data: buffer });
         try {
           const first = await p.getText({ partial: [1] });
-          parsed = extractRohaFirstPage(first.text || "");
+          parsed = alternative ? null : extractRohaFirstPage(first.text || "");
           if (parsed) {
             pdfPageCount = Number(first.total) || 0;
             text = first.text || "";
@@ -488,8 +494,20 @@ async function parsePmsStatementWithinDeadline(
       } catch {
         text = "";
       }
+      if (alternative && text.trim()) {
+        try {
+          // PDF drawing order can put NAV per unit before total NAV even when
+          // the labels read left-to-right. Preserve actual column positions.
+          const layout = await readPmsPdfLayout(buffer, deadlineSignal);
+          if (!layout.trim()) alternativeNeedsVisualCheck = true;
+          else if (layout.length <= 150000) text = layout;
+          else alternativeNeedsVisualCheck = true;
+        } catch {
+          alternativeNeedsVisualCheck = true;
+        }
+      }
 
-      if (/PORTFOLIO APPRAISAL/.test(text) && /BLENDED-\s*RANGOLI/.test(text)) {
+      if (!alternative && /PORTFOLIO APPRAISAL/.test(text) && /BLENDED-\s*RANGOLI/.test(text)) {
         recognizedUnifiAppraisal = true;
         const { readUnifiAppraisalForReview } = await import("./unifi-appraisal");
         parsed = readUnifiAppraisalForReview(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
@@ -506,7 +524,7 @@ async function parsePmsStatementWithinDeadline(
       // Known selectable Mastertrust summaries need no AI passes. Read all
       // physical pages in their actual column layout; unsupported layouts fail
       // explicitly rather than retrying or inventing dated cash movements.
-      if (/Master Portfolio Services Ltd\./i.test(text) && /Portfolio Snapshot/.test(text)) {
+      if (!alternative && /Master Portfolio Services Ltd\./i.test(text) && /Portfolio Snapshot/.test(text)) {
         parsed = extractMastertrustSnapshot(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
         historyReview = {
           flows: [], droppedRows: 0, pageCount: pdfPageCount,
@@ -529,8 +547,8 @@ async function parsePmsStatementWithinDeadline(
         const resp = await openai.chat.completions.create({
           model: "gpt-5",
           messages: [
-            { role: "system", content: "You extract PMS account-level figures from statements. Return strict JSON only." },
-            { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
+            { role: "system", content: alternative ? "Extract alternative fund valuation evidence for user review. Return strict JSON only." : "You extract PMS account-level figures from statements. Return strict JSON only." },
+            { role: "user", content: `${statementPrompt}\n\nSTATEMENT TEXT:\n${text}` },
           ],
           response_format: { type: "json_object" },
           max_completion_tokens: 24000,
@@ -549,14 +567,16 @@ async function parsePmsStatementWithinDeadline(
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
       const needsVision = !verifiedUnifiAppraisal && !textParsed?.rohaSummary && !textParsed?.mastertrustSummary &&
-        (!text.trim() || allReturnsMissing(textParsed));
+        (!text.trim() || alternativeNeedsVisualCheck || (alternative
+          ? alternativeValuationResult(textParsed).currentValue == null || alternativeValuationResult(textParsed).asOfDate == null
+          : allReturnsMissing(textParsed)));
 
       if (needsVision) {
         try {
           if (!pdfPageCount) return empty(["Could not verify the complete PDF page count. Upload the original readable PDF; a partial history will not be accepted."]);
           const pngPages = await completeImages();
           if (pngPages.length > 0) {
-            const visionContent: any[] = [{ type: "text", text: PMS_STATEMENT_PROMPT }];
+            const visionContent: any[] = [{ type: "text", text: statementPrompt }];
             for (const png of pngPages) {
               visionContent.push({
                 type: "image_url",
@@ -574,7 +594,9 @@ async function parsePmsStatementWithinDeadline(
             const vMatch = vText.match(/\{[\s\S]*\}/);
             const visionParsed = vMatch ? readPmsExtractionJson(vResp) : null;
             if (visionParsed) {
-              if (!textParsed || !textParsed.isPmsDocument) {
+              if (alternative) {
+                parsed = mergeAlternativeValuation(textParsed, visionParsed);
+              } else if (!textParsed || !textParsed.isPmsDocument) {
                 // No usable text pass at all — use vision result entirely
                 parsed = visionParsed;
               } else {
@@ -605,7 +627,7 @@ async function parsePmsStatementWithinDeadline(
       } else {
         parsed = textParsed;
       }
-      if (parsed?.isPmsDocument && !recognizedUnifiAppraisal && !parsed.rohaSummary && !parsed.mastertrustSummary) {
+      if (!alternative && parsed?.isPmsDocument && !recognizedUnifiAppraisal && !parsed.rohaSummary && !parsed.mastertrustSummary) {
         try {
           historyReview = await readHistory(await completeImages());
         } catch (error: any) {
@@ -621,11 +643,19 @@ async function parsePmsStatementWithinDeadline(
   } catch (err: any) {
     console.error("[pms-statement-parser] error:", err.message);
     if (deadlineSignal.aborted || err?.name === "AbortError" || err?.name === "TimeoutError") {
-      return empty(["Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use an account-level statement containing the required figures and full cash-flow history."]);
+      return empty([alternative
+        ? "Statement reading reached its time limit. The uploaded source remains saved; retry reading this draft without uploading again."
+        : "Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use an account-level statement containing the required figures and full cash-flow history."]);
     }
     return empty([`Statement processing failed: ${err.message}`]);
   }
 
+  if (alternative) {
+    const result = alternativeValuationResult(parsed);
+    if (expectedFundName && result.fundName && !fundNamesMatch(expectedFundName, result.fundName))
+      result.errors.push(`The source names ${result.fundName}; the selected investment is ${expectedFundName}. Confirm the destination before saving.`);
+    return result;
+  }
   const { classifyPmsStatement, validatePmsValuation } = await import("./pms-statement-semantics");
   if (verifiedWallfortTotal && parsed?.isPmsDocument === true) {
     parsed = { ...parsed, statementKind: "holdings", ...verifiedWallfortTotal };

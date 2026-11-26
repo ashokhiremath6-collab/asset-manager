@@ -47,5 +47,5 @@ export async function parseAlternativeStatement(buffer: Buffer, mimeType: string
   }
   const { parsePmsStatement } = await import("./screenshot-parser");
   const { alternativeStatementReview } = await import("./alternative-statement-review");
-  return alternativeStatementReview(await parsePmsStatement(buffer, mimeType, originalName, expectedFundName));
+  return alternativeStatementReview(await parsePmsStatement(buffer, mimeType, originalName, expectedFundName, "ALTERNATIVES"));
 }
