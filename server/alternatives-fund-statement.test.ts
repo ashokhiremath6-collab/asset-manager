@@ -170,3 +170,69 @@ test("approval does not invent principal classifications or silently accept brok
     assert.equal(result.unitsHeld, 10);
   }
 });
+
+test("Emerging India matches the September statement without counting setup or superseded receipts twice", () => {
+  const approved = reviewedAlternativeCapitalScopes[2];
+  const scoped = (partial: Partial<Input["flows"][number]>) => flow({
+    tenantId: approved.tenantId, entityId: approved.entityId, portfolioId: approved.portfolioId, ...partial,
+  });
+  const input: Input = {
+    ...base, tenantId: approved.tenantId, valuationDate: "2026-09-30",
+    scope: { entityId: approved.entityId, portfolioIds: [approved.portfolioId], currency: "INR" },
+    records: [record({
+      portfolioId: approved.portfolioId, entityId: approved.entityId,
+      data: { baselineDate: approved.baselineDate, commitment: approved.commitment,
+        capitalPaid: approved.capitalPaid, capitalReturned: 0, units: 97.5,
+        category: "I", accountingPolicy: "PERSONAL", policyNotes: "First drawdown" },
+    }), record({
+      id: "income", kind: "DISTRIBUTION", portfolioId: approved.portfolioId,
+      entityId: approved.entityId, cashFlowId: "income",
+      data: { status: "PROVISIONAL", receiptDate: "2022-01-13", netReceipt: 183562.77,
+        components: [{ kind: "INTEREST", amount: 213153.47 }] },
+    }), record({
+      id: "old-notice", kind: "DISTRIBUTION", portfolioId: approved.portfolioId,
+      entityId: approved.entityId, cashFlowId: "old-receipt",
+      data: { status: "FINAL", receiptDate: "2026-07-07", netReceipt: 1007708,
+        components: [{ kind: "RETURN_OF_CAPITAL", amount: 757575.75 }] },
+    }), record({
+      id: "new-notice", kind: "DISTRIBUTION", entryKind: "CORRECTION", supersedesId: "old-notice",
+      portfolioId: approved.portfolioId, entityId: approved.entityId, cashFlowId: "new-receipt",
+      data: { status: "FINAL", receiptDate: "2026-07-27", netReceipt: 250132.25,
+        components: [{ kind: "INTEREST", amount: 267281 }] },
+    })],
+    flows: [
+      ...[
+        ["2021-10-01", 9750000], ["2021-10-26", 6810000], ["2021-11-25", 6825000],
+        ["2022-03-22", 2565000], ["2023-09-12", 1050000], ["2024-06-18", 3000000],
+      ].map(([date, amount], i) => scoped({ id: `call-${i}`, date: String(date), amount: Number(amount) })),
+      ...[
+        ["2025-02-06", 6060607], ["2025-05-09", 1515151.52], ["2025-10-31", 878788],
+        ["2026-01-22", 5303030], ["2026-07-24", 757575.75],
+      ].map(([date, amount], i) => scoped({ id: `principal-${i}`, type: "PRINCIPAL_REPAYMENT",
+        date: String(date), amount: Number(amount) })),
+      scoped({ id: "income", type: "DISTRIBUTION", date: "2022-01-13", amount: 183562.77 }),
+      scoped({ id: "old-receipt", type: "DISTRIBUTION", date: "2026-07-07", amount: 1007708 }),
+      scoped({ id: "new-receipt", type: "DISTRIBUTION", date: "2026-07-27", amount: 250132.25,
+        entryKind: "CORRECTION", supersedesId: "old-receipt" }),
+      scoped({ id: "future", type: "PRINCIPAL_REPAYMENT", date: "2026-10-01", amount: 100 }),
+    ],
+  };
+  const original = structuredClone(input);
+  const result = alternativesFundStatement(input);
+  assert.equal(result.called, 30000000);
+  assert.equal(result.returned, 14515152.27);
+  assert.equal(result.netInvested, 15484847.73);
+  assert.equal(result.outstanding, 0);
+  assert.match(result.capitalBasis!, /User-confirmed/);
+  assert.deepEqual(input, original);
+  assert.equal(alternativesFundStatement({ ...input, tenantId: "another-tenant" }).capitalBasis, null);
+  assert.equal(alternativesFundStatement({
+    ...input, scope: { ...input.scope, entityId: "another-owner" },
+  }).capitalBasis, null);
+  assert.equal(alternativesFundStatement({
+    ...input, records: [{ ...input.records[0], data: { ...input.records[0].data, capitalPaid: 1 } }, ...input.records.slice(1)],
+  }).capitalBasis, null);
+  assert.equal(alternativesFundStatement({
+    ...input, flows: input.flows.map(f => f.id === "income" ? { ...f, amount: 1 } : f),
+  }).netInvested, null);
+});

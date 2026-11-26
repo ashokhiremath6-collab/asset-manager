@@ -10,9 +10,16 @@ const receipts = new Set([...principal, "WITHDRAWAL", "DISTRIBUTION", "DIVIDEND"
 // to another owner, or to a newly created replacement portfolio.
 export const reviewedAlternativeCapitalScopes = [
   { tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55", entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
-    portfolioId: "d3da08b9-80bf-4fdf-92f0-cf9a728f9fb6", baselineDate: "2021-07-14", capitalReturned: 20000000 },
+    portfolioId: "d3da08b9-80bf-4fdf-92f0-cf9a728f9fb6", baselineDate: "2021-07-14",
+    commitment: 20000000, capitalPaid: 20000000, capitalReturned: 20000000 },
   { tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55", entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
-    portfolioId: "c0350bbe-7e3e-45c9-8dd7-0bdd656b47a5", baselineDate: "2021-07-07", capitalReturned: 6072777 },
+    portfolioId: "c0350bbe-7e3e-45c9-8dd7-0bdd656b47a5", baselineDate: "2021-07-07",
+    commitment: 20000000, capitalPaid: 20000000, capitalReturned: 6072777 },
+  // September statement reconciles six drawdowns and five principal repayments.
+  // The setup is the first drawdown, already present in the dated ledger.
+  { tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55", entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+    portfolioId: "1797329a-e295-42a7-8e85-89d0afe91d98", baselineDate: "2021-10-01",
+    commitment: 30000000, capitalPaid: 9750000, capitalReturned: 0 },
 ] as const;
 
 /** Report as at the saved valuation, not today's ledger balance. Never substitute
@@ -46,8 +53,8 @@ export function alternativesFundStatement(input: {
     review.tenantId === input.tenantId && review.entityId === scope.entityId &&
     scope.currency === "INR" && scope.portfolioIds?.length === 1 &&
     scope.portfolioIds[0] === review.portfolioId &&
-    setup.baselineDate === review.baselineDate && setup.commitment === 20000000 &&
-    setup.capitalPaid === 20000000 && setup.capitalReturned === review.capitalReturned &&
+    setup.baselineDate === review.baselineDate && setup.commitment === review.commitment &&
+    setup.capitalPaid === review.capitalPaid && setup.capitalReturned === review.capitalReturned &&
     rows.some(flow => calls.has(flow.type) && flow.date === review.baselineDate) &&
     !rows.some(flow => flow.date < review.baselineDate) &&
     rows.every(flow => flow.tenantId === input.tenantId));

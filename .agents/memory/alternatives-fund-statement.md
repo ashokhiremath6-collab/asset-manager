@@ -18,3 +18,9 @@ The user approved treating Alteria Fund II and Kotak Pre IPO's dated transaction
 Open Alternatives in Fund Statement by default and give the wide table visible horizontal scroll controls. Preserve Sections and Detailed as alternatives, including when the statement fails to load.
 
 **Why:** Opening in Sections made the new format appear missing, and the user tried to find the spreadsheet columns by scrolling Detailed.
+
+Emerging India Credit Opportunities Fund I's September statement is the approved capital basis: remaining capital is contributed capital less the five explicit principal repayments, not the gross distribution total.
+
+**Why:** The user approved the statement's remaining-capital figure after the unlocked PDF confirmed the recorded repayments. The initial user estimate was close to returned capital instead; interest and tax amounts must not reduce principal.
+
+**How to apply:** Use the individually scoped reviewed dated capital history, including the first drawdown exactly once. Retain source transactions and provisional income status; do not extend this approval to NAV dates, income completeness or other funds.
