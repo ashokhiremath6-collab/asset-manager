@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bankCashTenantPolicies } from "./bank-cash-policies";
+import { invitPolicyExpressions } from "./invit-access";
 import {
   pgTable,
   text,
@@ -186,6 +187,7 @@ export const securityMaster = pgTable("security_master", {
   exchange: text("exchange"),
   market: text("market"),
   currency: text("currency"),
+  securityType: text("security_type"), // INVIT is distinct from listed equity.
   status: text("status").notNull().default("unresolved"),
   source: text("source").notNull(),
   provenance: jsonb("provenance"),
@@ -2939,4 +2941,57 @@ export const peFundRecords = pgTable("pe_fund_records", {
   check("pe_fund_records_entry_kind", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
   check("pe_fund_records_parent_required", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
   ...peFundPolicies("pe_fund_records"),
+]).enableRLS();
+
+// InvIT economics are separate from AIF capital accounts. These rows retain
+// every reviewed version; lot tax costs are replayed from their active leaves.
+function invitPolicies(name: string) {
+  const expressions = invitPolicyExpressions(name as "invit_records" | "invit_documents");
+  return [
+    pgPolicy(`${name}_select`, { for: "select", to: "public", using: sql.raw(expressions.scope) }),
+    pgPolicy(`${name}_insert`, { for: "insert", to: "public", withCheck: sql.raw(expressions.insert) }),
+    pgPolicy(`${name}_update`, { for: "update", to: "public", using: sql`false`, withCheck: sql`false` }),
+    pgPolicy(`${name}_delete`, { for: "delete", to: "public", using: sql`false` }),
+  ];
+}
+export const invitDocuments = pgTable("invit_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileHash: text("file_hash").notNull(),
+  fileData: bytea("file_data").notNull(),
+  sourceKind: text("source_kind").notNull(),
+  extraction: jsonb("extraction").$type<Record<string, any>>().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [
+  uniqueIndex("invit_documents_hash").on(t.tenantId, t.entityId, t.portfolioId, t.fileHash),
+  ...invitPolicies("invit_documents"),
+]).enableRLS();
+export const invitRecords = pgTable("invit_records", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  identity: text("identity").notNull(),
+  data: jsonb("data").$type<Record<string, any>>().notNull(),
+  reason: text("reason"),
+  documentId: varchar("document_id").references(() => invitDocuments.id),
+  cashFlowId: varchar("cash_flow_id").references(() => pmsCashFlows.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [
+  index("invit_records_scope").on(t.tenantId, t.entityId, t.portfolioId),
+  uniqueIndex("invit_records_parent").on(t.supersedesId),
+  uniqueIndex("invit_records_original").on(t.tenantId, t.entityId, t.portfolioId, t.kind, t.identity).where(sql`${t.entryKind} = 'ORIGINAL'`),
+  check("invit_records_kind", sql`${t.kind} IN ('SETUP','DISTRIBUTION','EVIDENCE')`),
+  check("invit_records_action", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("invit_records_parent_required", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  ...invitPolicies("invit_records"),
 ]).enableRLS();

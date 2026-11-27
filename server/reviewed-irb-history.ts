@@ -135,7 +135,7 @@ export function calculateReviewedIrbComparison(input: {
         type: row.action === "BUY" ? "INVESTMENT" : row.action === "SELL" ? "WITHDRAWAL" : "DISTRIBUTION",
         currency: "INR", entityId: irbScope.entityId, portfolioId: irbScope.portfolioId,
       })),
-      ...input.payments,
+      ...input.payments.filter(payment => payment.evidenceMetadata?.projectedFrom !== "INVIT_TRADE"),
     ],
     currentValue: Number(holding.currentValue), terminalDate: date,
     reportedXirrPct: input.reportedXirrPct, includeCashFlows: true,

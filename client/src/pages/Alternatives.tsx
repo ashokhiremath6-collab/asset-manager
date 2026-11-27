@@ -6,7 +6,8 @@ import { api } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
-import { AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { AssetEntryAction, AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { InvitWorkbench } from "@/components/InvitWorkbench";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -339,6 +340,13 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         <div className="flex items-center gap-2">
         {!isArt && <WithholdingTaxStatement />}
         <AssetEntryMenu>
+        {!isArt && filtered.some(alt => alt.category?.toLowerCase() === "invits") && (
+          <AssetEntryAction>
+            <Button variant="outline" onClick={() => document.getElementById("invit-workbench")?.scrollIntoView({ behavior: "smooth", block: "start" })} data-testid="button-invit-distributions">
+              <ReceiptText className="size-4 mr-2" /> InvIT distributions & tax review
+            </Button>
+          </AssetEntryAction>
+        )}
         <Button variant="outline" disabled={!filtered.length} onClick={() => setChooseValuationFund(true)} data-testid="button-alternative-valuation">
           <Upload className="size-4 mr-2" /> Upload statement / enter valuation
         </Button>
@@ -455,6 +463,13 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         requestedTargetId={cashFlowTargetId}
         onRequestHandled={() => setCashFlowTargetId(null)}
       />
+      {!isArt && filtered.some(alt => alt.category?.toLowerCase() === "invits") && (
+        <div id="invit-workbench" className="scroll-mt-4">
+          <InvitWorkbench targets={filtered
+            .filter(alt => alt.category?.toLowerCase() === "invits")
+            .map(({ id, name, entityId, entityName, currency }) => ({ id, name, entityId, entityName, currency }))} />
+        </div>
+      )}
 
       {!isArt && <AlternativeDocumentHistory onResume={document => {
         const investment = (altList || []).find(item => item.id === document.portfolioId);

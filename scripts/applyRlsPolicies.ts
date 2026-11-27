@@ -1,4 +1,5 @@
 import { BANK_CASH_TENANT_PREDICATE } from "../shared/bank-cash-policies";
+import { invitTableNames, invitPolicyExpressions } from "../shared/invit-access";
 /**
  * Idempotent RLS policy application script.
  *
@@ -42,6 +43,20 @@ async function apply() {
       $$
     `);
     console.log("[rls] SQL helper functions: OK");
+
+    for (const table of invitTableNames) {
+      if (!(await client.query("SELECT to_regclass($1) AS name", [table])).rows[0]?.name) continue;
+      const expressions = invitPolicyExpressions(table);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+      for (const action of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${action} ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select ON ${table} FOR SELECT TO public USING (${expressions.scope})`);
+      await client.query(`CREATE POLICY ${table}_insert ON ${table} FOR INSERT TO public WITH CHECK (${expressions.insert})`);
+      await client.query(`CREATE POLICY ${table}_update ON ${table} FOR UPDATE TO public USING (false) WITH CHECK (false)`);
+      await client.query(`CREATE POLICY ${table}_delete ON ${table} FOR DELETE TO public USING (false)`);
+    }
 
     // New draft storage is optional on older schemas, but must be forced-tenant
     // scoped whenever present. This does not create tables during startup.

@@ -142,6 +142,9 @@ import { parseBankStatement, type BankStatementExtracted } from "./bank-statemen
 import { ReportDiscrepancyReviewRequired, reviewReportDiscrepancies } from "./report-discrepancy-review";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { registerAifDistributionRoutes } from "./aif-distribution-routes";
+import { registerInvitRoutes, invitParent, invitWriteReady } from "./invit-routes";
+import { invitRecords } from "@shared/schema";
+import { activeInvitRows } from "@shared/invit";
 import { registerPrivateEquityAccounting } from "./private-equity-accounting";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
 import { parseRedemptions } from "./fund-redemption-import";
@@ -2853,6 +2856,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
 function registerBankCashRoutes(app: Express) {
   registerBankHistoryRoutes(app);
   registerAifDistributionRoutes(app);
+  registerInvitRoutes(app);
   registerPrivateEquityAccounting(app);
   registerFundRedemptionRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
@@ -10828,7 +10832,7 @@ export async function registerRoutes(
   // Manual buy/sell entry for statement-backed portfolios (direct equity, MFs, LRS).
   // Applies the trade to the portfolio's LATEST snapshot so imported data and
   // manual entries live in one place; snapshot totalValue is recomputed.
-  app.post("/api/portfolios/:id/manual-transaction", async (req: Request, res: Response) => {
+  app.post(["/api/portfolios/:id/manual-transaction", "/api/invit/:id/trades"], async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const pathPortfolioId = param(req, "id");
@@ -10860,7 +10864,9 @@ export async function registerRoutes(
       const portfolio = portfolioById.get(requestedPortfolioIds[index]);
       if (!portfolio) { rowError(index, "Portfolio not found", 404); return; }
       if (portfolio.tenantId !== tenantId) { rowError(index, "Portfolio does not belong to this workspace", 403); return; }
-      if (!supportedPortfolioTypes.has(portfolio.type)) {
+      const isInvit = portfolio.type === "ALTERNATIVES" && /^invits?$/i.test(portfolio.category || "");
+      if (req.path.startsWith("/api/invit/") && !isInvit) { rowError(index, "Choose an InvIT investment"); return; }
+      if (!supportedPortfolioTypes.has(portfolio.type) && !isInvit) {
         rowError(index, `Portfolio type '${portfolio.type}' does not support manual transactions`); return;
       }
     }
@@ -10870,7 +10876,12 @@ export async function registerRoutes(
     for (let index = 0; index < rows.length; index++) {
       const input = rows[index];
       const portfolio = portfolioById.get(requestedPortfolioIds[index])!;
+      const isInvit = portfolio.type === "ALTERNATIVES" && /^invits?$/i.test(portfolio.category || "");
       const { holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = input;
+      if (isInvit && (!entityId || (portfolio.entityId && portfolio.entityId !== entityId))) { rowError(index, "Select the InvIT's legal holder"); return; }
+      if (isInvit && (!String(input.reference || "").trim() || !Number.isFinite(Number(input.charges ?? 0)) || Number(input.charges ?? 0) < 0)) {
+        rowError(index, "Enter a trade reference and non-negative trade charges"); return;
+      }
       const categoryId = input.categoryId == null || input.categoryId === "" ? null : String(input.categoryId);
       const newCategoryName = typeof input.newCategoryName === "string"
         ? input.newCategoryName.trim().replace(/\s+/g, " ") : "";
@@ -10974,7 +10985,23 @@ export async function registerRoutes(
     for (const row of normalized) {
     const { index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
       todayIso, todayStr, pairId, notes, dividendAmount, categoryId, newCategoryName } = row;
-    const ledgerAssetType = portfolio.type === "MUTUAL_FUND" ? "mutual_fund"
+    const isInvit = portfolio.type === "ALTERNATIVES" && /^invits?$/i.test(portfolio.category || "");
+    let invitSetup: Record<string, any> | null = null;
+    if (isInvit) {
+      await invitParent(tx, tenantId, entityId, portfolio.id);
+      if (!await invitWriteReady(tx)) throw new RowValidationError(index, 503, "InvIT access protections need verification before saving trades.");
+      const setupRows = await tx.select().from(invitRecords).where(and(eq(invitRecords.tenantId, tenantId),
+        eq(invitRecords.entityId, entityId), eq(invitRecords.portfolioId, portfolio.id)));
+      invitSetup = activeInvitRows(setupRows).find(r => r.kind === "SETUP")?.data || null;
+      if (!invitSetup) throw new RowValidationError(index, 400, "Confirm the InvIT ISIN in Security and lots first.");
+      if (px == null || px <= 0) throw new RowValidationError(index, 400, "Enter the actual InvIT trade price.");
+      const reference = String(rows[index].reference).trim();
+      const [duplicate] = await tx.select({ id: tradeTransactions.id }).from(tradeTransactions).where(and(
+        eq(tradeTransactions.tenantId, tenantId), eq(tradeTransactions.portfolioId, portfolio.id),
+        eq(tradeTransactions.entityId, entityId), eq(tradeTransactions.sourceReference, reference)));
+      if (duplicate) throw new RowValidationError(index, 409, "This trade reference was already recorded. Review the existing trade.");
+    }
+    const ledgerAssetType = isInvit ? "invit" : portfolio.type === "MUTUAL_FUND" ? "mutual_fund"
       : portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
     const ledgerCurrency = portfolio.currency || "INR";
     let ledgerRow: Omit<Parameters<typeof storage.createTradeTransaction>[0], "tenantId"> | null = null;
@@ -11045,10 +11072,22 @@ export async function registerRoutes(
       tradeAmount: number | null; newCurrentValue: number | null;
     }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
 
-    const historyHolding = portfolio.type === "MUTUAL_FUND" && mfStatementCoversTrade(snapshot, todayIso)
+    if (isInvit && !row.holdingId) {
+      const ownerHoldings = holdings.filter(matchesRequestedOwner);
+      // The reviewed setup is an explicit holder+single-investment ISIN claim,
+      // not a fuzzy name match or a global security-master mutation.
+      const matches = ownerHoldings.filter(h => h.isin === invitSetup!.isin ||
+        (!h.isin && ownerHoldings.length === 1));
+      if (matches.length > 1) throw new RowValidationError(index, 409, "More than one holding has this ISIN; select the exact line.");
+      if (!matches.length && holdings.length) throw new RowValidationError(index, 409, "Link the existing holding to this ISIN before entering a trade; no duplicate position was created.");
+      if (matches.length) row.holdingId = matches[0].id;
+    }
+    const invitHolding = isInvit ? holdings.find(h => h.id === row.holdingId) : undefined;
+    const historyHolding = ((portfolio.type === "MUTUAL_FUND" && mfStatementCoversTrade(snapshot, todayIso)) ||
+      (isInvit && parseSnapshotDateMs(snapshot.asOfDate) >= Date.parse(`${todayIso}T00:00:00Z`)))
       ? (() => {
-          const matches = holdings.filter(h => matchesRequestedOwner(h) && (holdingId
-            ? h.id === holdingId : h.companyName?.trim().toLowerCase() === String(name || "").trim().toLowerCase()));
+          const matches = holdings.filter(h => matchesRequestedOwner(h) && (row.holdingId
+            ? h.id === row.holdingId : h.companyName?.trim().toLowerCase() === String(name || "").trim().toLowerCase()));
           return matches.length === 1 ? matches[0] : null;
         })()
       : null;
@@ -11095,10 +11134,10 @@ export async function registerRoutes(
         appliedSnapshotId: snapshot.id, appliedHoldingId: existing?.id || null,
       };
     } else if (action === "BUY" || action === "SWITCH_IN") {
-      const requestedName = typeof name === "string" ? name.trim() : "";
+      const requestedName = invitHolding?.companyName || (typeof name === "string" ? name.trim() : "") || (isInvit ? portfolio.name : "");
       // Match an existing line by id, or by name/ticker (case-insensitive).
-      const selectedHolding = holdingId
-        ? holdings.find(h => h.id === holdingId)
+      const selectedHolding = row.holdingId
+        ? holdings.find(h => h.id === row.holdingId)
         : null;
       const sameSecurity = (candidate: typeof holdings[number], reference: typeof holdings[number]) => {
         if (candidate.isin && reference.isin) return candidate.isin === reference.isin;
@@ -11167,7 +11206,7 @@ export async function registerRoutes(
           snapshotId: snapshot.id,
           companyName: nm,
           ticker: ticker || selectedHolding?.ticker || null,
-          isin: selectedHolding?.isin || null,
+          isin: selectedHolding?.isin || invitSetup?.isin || null,
           exchange: selectedHolding?.exchange || null,
           series: selectedHolding?.series || null,
           quantity: qty, avgCost: px, marketPrice: px,
@@ -11193,8 +11232,8 @@ export async function registerRoutes(
       }
     } else {
       const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
-      const existing = holdingId
-        ? holdings.find(h => h.id === holdingId)
+      const existing = row.holdingId
+        ? holdings.find(h => h.id === row.holdingId)
         : holdings.find(h =>
             (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
             ((requestedName && h.companyName?.toLowerCase() === requestedName) ||
@@ -11294,7 +11333,11 @@ export async function registerRoutes(
     const after = await storage.getHoldingsBySnapshot(snapshot.id, tx);
     const total = after.reduce((s, h) => s + (h.currentValue || 0), 0);
     await storage.updateSnapshotTotalValue(snapshot.id, total, tx);
-    if (ledgerRow) await storage.createTradeTransaction({ ...ledgerRow, tenantId }, tx);
+    if (ledgerRow) await storage.createTradeTransaction({ ...ledgerRow, tenantId, ...(isInvit ? {
+      isin: invitSetup!.isin, ticker: invitSetup!.symbol || ledgerRow.ticker,
+      charges: Number(rows[index].charges ?? 0), sourceReference: String(rows[index].reference).trim(),
+      evidenceJson: [{ invitSecurity: true }],
+    } : {}) }, tx);
     results.push({ snapshotId: snapshot.id, total, count: after.length, entryMode: ledgerRow?.entryMode || "APPLIED" });
     }
     return results;

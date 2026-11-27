@@ -83,6 +83,8 @@ import {
   familyGroupMembers, type FamilyGroupMember, type InsertFamilyGroupMember,
 } from "@shared/schema";
 import { assertStockLedgerMutation, assertStoredStockHoldingWrite, assertStockContainerRemoval } from "./stock-history-locks";
+import { invitRecords } from "@shared/schema";
+import { invitTradeCashFlows } from "./invit-performance";
 
 type UserIdFilter = string | string[];
 
@@ -1335,6 +1337,15 @@ export class DatabaseStorage implements IStorage {
     const native = await client.select().from(pmsCashFlows)
       .where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
     const [portfolio] = await client.select().from(portfolios).where(eq(portfolios.id, portfolioId));
+    if (portfolio?.type === "ALTERNATIVES" && /^invits?$/i.test(portfolio.category || "") && portfolio.tenantId) {
+      const [transactions, setup] = await Promise.all([
+        client.select().from(tradeTransactions).where(and(eq(tradeTransactions.portfolioId, portfolioId),
+          eq(tradeTransactions.tenantId, portfolio.tenantId))),
+        client.select().from(invitRecords).where(and(eq(invitRecords.portfolioId, portfolioId),
+          eq(invitRecords.tenantId, portfolio.tenantId))),
+      ]);
+      return [...native, ...invitTradeCashFlows(portfolio, transactions, setup)];
+    }
     if (native.length) return native.map(row => ({
       ...row, pmsLedger: portfolio?.type === "PMS",
       fundGroupKey: portfolio?.type === "PMS"
@@ -1385,7 +1396,7 @@ export class DatabaseStorage implements IStorage {
     if (!tx || !data.actorUserId) throw new Error("Cash-flow corrections require an authenticated tenant transaction");
     const [existing] = await tx.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id)).for("update");
     if (!existing) return undefined;
-    if (existing.evidenceMetadata?.aifRecordId) throw Object.assign(new Error("Use the AIF distribution workflow to correct its linked receipt and components atomically."), { status: 409 });
+    if (existing.evidenceMetadata?.aifRecordId || existing.evidenceMetadata?.invitRecordId) throw Object.assign(new Error("Use the investment distribution workflow to correct its linked receipt and components atomically."), { status: 409 });
     const [successor] = await tx.select({ id: pmsCashFlows.id }).from(pmsCashFlows)
       .where(eq(pmsCashFlows.supersedesId, id)).limit(1);
     if (successor || existing.entryKind === "REVERSAL") {
@@ -1408,6 +1419,8 @@ export class DatabaseStorage implements IStorage {
     return correction;
   }
   async deletePmsCashFlow(id: string, tx?: DbClient): Promise<void> {
+    const [existing] = await (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
+    if (existing?.evidenceMetadata?.invitRecordId) throw Object.assign(new Error("Reverse the InvIT distribution in its review screen so cash and lot tax costs change together."), { status: 409 });
     await (tx ?? db).delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
   }
   // ─── PMS Industry Schemes ─────────────────────────────
