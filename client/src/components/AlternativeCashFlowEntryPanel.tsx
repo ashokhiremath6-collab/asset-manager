@@ -12,10 +12,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AifDistributionPanel } from "@/components/AifDistributionPanel";
+import { InvitWorkbench } from "@/components/InvitWorkbench";
 
 type FlowType = "INVESTMENT" | "TAX_PAYMENT" | "WITHDRAWAL" | "DISTRIBUTION" | "INTEREST" | "DIVIDEND" | "PRINCIPAL_REPAYMENT";
 type EntryType = FlowType | "PRINCIPAL_INTEREST";
-type AlternativeTarget = { id: string; name: string; entityId?: string | null; entityName?: string | null; currency: string };
+type AlternativeTarget = { id: string; name: string; entityId?: string | null; entityName?: string | null; currency: string; category?: string | null };
 type Draft = { type: EntryType; date: string; amount: string; units: string; withholdingTax: string; description: string };
 type Staged = { type: FlowType; date: string; amount: number; units?: number; grossAmount?: number; withholdingTax?: number; description?: string };
 type Recorded = Omit<Staged, "grossAmount" | "withholdingTax" | "description"> & {
@@ -52,7 +53,9 @@ export function AlternativeCashFlowEntryPanel({
   const [targetId, setTargetId] = useState("");
   const [draft, setDraft] = useState<Draft>(blank);
   const [staged, setStaged] = useState<Staged[]>([]);
+  const [invitBusy, setInvitBusy] = useState(false);
   const target = useMemo(() => targets.find((item) => item.id === targetId), [targetId, targets]);
+  const isInvit = /^invits?$/i.test(target?.category || "");
   const dropdownTargets = useMemo(() => [...targets].sort((a, b) =>
     a.name.localeCompare(b.name) || (a.entityName || "").localeCompare(b.entityName || "")), [targets]);
   const income = draft.type === "INTEREST" || draft.type === "DIVIDEND";
@@ -60,18 +63,18 @@ export function AlternativeCashFlowEntryPanel({
   const ledgerKey = ["pms-cash-flows", targetId];
 
   useEffect(() => {
-    if (!target && targets[0]) setTargetId(targets[0].id);
+    if (!target && targets[0] && !invitBusy) setTargetId(targets[0].id);
     if (!targets.length) setTargetId("");
-  }, [target, targets]);
+  }, [target, targets, invitBusy]);
 
   useEffect(() => {
-    if (!requestedTargetId) return;
+    if (!requestedTargetId || invitBusy) return;
     if (!targets.some((item) => item.id === requestedTargetId)) return;
     setTargetId(requestedTargetId);
     setStaged([]);
     setOpen(true);
     onRequestHandled?.();
-  }, [onRequestHandled, requestedTargetId, targets]);
+  }, [onRequestHandled, requestedTargetId, targets, invitBusy]);
 
   const { data: historyData, isLoading: historyLoading, isError: historyError } = useQuery<Recorded[] | { entries?: Recorded[]; flows?: Recorded[] }>({
     queryKey: ledgerKey,
@@ -92,6 +95,7 @@ export function AlternativeCashFlowEntryPanel({
     onError: (error: Error) => toast({ title: "Nothing was saved", description: error.message || "Review the staged entries and try again.", variant: "destructive" }),
   });
   const buildEntry = (): Staged | null => {
+    if (isInvit) return null;
     if (draft.type === "DISTRIBUTION" || draft.type === "PRINCIPAL_INTEREST") return null;
     const date = assetDateToIso(draft.date);
     const gross = Number(draft.amount.replace(/,/g, ""));
@@ -132,11 +136,12 @@ export function AlternativeCashFlowEntryPanel({
   return <Card className="border-primary/25" data-testid="alternative-cash-flow-entry-panel"><CardContent className="space-y-3 p-4 sm:p-5">
     <div className="flex items-start justify-between gap-3">
       <div><h2 className="text-base font-semibold">Transaction history</h2><p className="text-xs text-muted-foreground">Enter actual dated investments, withdrawals and payouts. Save one transaction or stage several to save together.</p></div>
-      <Button type="button" size="sm" variant="ghost" disabled={save.isPending} onClick={() => setOpen(false)} data-testid="button-close-alternative-cash-flow-entry"><X className="mr-1 size-4" />Close</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={save.isPending || invitBusy} onClick={() => setOpen(false)} data-testid="button-close-alternative-cash-flow-entry"><X className="mr-1 size-4" />Close</Button>
     </div>
     {!targets.length ? <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Add an alternative investment before recording its cash flows.</p> : <>
-      <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-7">
-        <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
+      <fieldset disabled={save.isPending || invitBusy} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-7">
+        <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending || invitBusy} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
+        {!isInvit && <>
         <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: EntryType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
         {!distribution && <>
         <div className="space-y-1"><Label>Date</Label><Input value={assetDateInputValue(draft.date)} onChange={(event) => setDraft((row) => ({ ...row, date: event.target.value }))} placeholder="DD-MM-YY" inputMode="numeric" data-testid="input-alternative-cash-flow-date" /></div>
@@ -146,8 +151,10 @@ export function AlternativeCashFlowEntryPanel({
         {income && <div className="space-y-1"><Label>Withholding tax ({symbol(target?.currency || "INR")})</Label><Input value={draft.withholdingTax} onChange={(event) => setDraft((row) => ({ ...row, withholdingTax: event.target.value }))} inputMode="decimal" data-testid="input-alternative-withholding-tax" /></div>}
         <div className={`space-y-1 ${income ? "lg:col-span-6" : "lg:col-span-7"}`}><Label>Description</Label><Input value={draft.description} onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))} placeholder="Optional statement note" data-testid="input-alternative-cash-flow-description" /></div>
         </>}
+        </>}
       </fieldset>
-      {distribution && target ? <AifDistributionPanel key={`${target.id}-${draft.type}`} portfolioId={target.id} entityId={target.entityId} lockFundSelection principalInterestPayment={draft.type === "PRINCIPAL_INTEREST"} paymentCurrency={target.currency} /> : <>
+      {isInvit && target ? <InvitWorkbench key={target.id} targets={[{ ...target, entityId: target.entityId || null, entityName: target.entityName || null }]} embedded onBusyChange={setInvitBusy} />
+        : distribution && target ? <AifDistributionPanel key={`${target.id}-${draft.type}`} portfolioId={target.id} entityId={target.entityId} lockFundSelection principalInterestPayment={draft.type === "PRINCIPAL_INTEREST"} paymentCurrency={target.currency} /> : <>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" disabled={save.isPending || !targetId} onClick={saveSingle} data-testid="button-save-alternative-transaction">{save.isPending ? "Saving…" : "Save transaction"}</Button>
         <p className="text-xs text-muted-foreground">For multiple transactions, use Stage above, then save the batch below.</p>
