@@ -79,7 +79,7 @@ export function AlternativeCashFlowEntryPanel({
   const { data: historyData, isLoading: historyLoading, isError: historyError } = useQuery<Recorded[] | { entries?: Recorded[]; flows?: Recorded[] }>({
     queryKey: ledgerKey,
     queryFn: async () => (await apiRequest("GET", `/api/portfolios/${targetId}/cash-flows`)).json(),
-    enabled: open && !!targetId,
+    enabled: open && !!targetId && !isInvit,
   });
   const save = useMutation({
     mutationFn: async ({ portfolioId, entries }: { portfolioId: string; entries: Staged[]; single?: boolean }) => (await apiRequest("POST", `/api/portfolios/${portfolioId}/cash-flows/batch`, { entries })).json(),

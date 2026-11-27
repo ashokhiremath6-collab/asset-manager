@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
-import { AssetEntryAction, AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";

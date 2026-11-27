@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useMemo, useRef, useState, useId, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, useId, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { activeInvitRows, invitDate, invitDistributionSchema, type InvitDistribution } from "@shared/invit";
@@ -66,7 +66,11 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
   return <div className="rounded-md border bg-card px-3 py-3"><p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{label}</p><p className="mt-1 font-mono text-lg font-semibold">{value}</p>{note && <p className="mt-0.5 text-[11px] text-muted-foreground">{note}</p>}</div>;
 }
 
-export function InvitWorkbench({ targets }: { targets: Target[] }) {
+export function InvitWorkbench({ targets, embedded = false, onBusyChange }: {
+  targets: Target[];
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState("");
   const [mode, setMode] = useState<DraftMode>("DISTRIBUTION");
@@ -195,6 +199,9 @@ export function InvitWorkbench({ targets }: { targets: Target[] }) {
     },
   });
   const writeRecord = (body: Record<string, unknown>) => saveRecord.mutate({ portfolioId, entityId, body });
+  const busy = saveRecord.isPending || saveTrade.isPending || uploading;
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
 
   const startEdit = (row: RecordRow) => {
     setError(""); setNotice(""); setEditing(row); setAuditReason("");
@@ -287,9 +294,9 @@ export function InvitWorkbench({ targets }: { targets: Target[] }) {
           <div><p className="text-xs font-semibold uppercase tracking-[0.15em] text-primary">InvIT register</p><CardTitle id="invit-workbench-title" className="mt-1">Distributions, lots & tax review</CardTitle>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">Append-only financial entries with source documents retained. Review imported figures before saving; cash reconciliation and tax treatment are independent.</p></div>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="InvIT holding" disabled={saveRecord.isPending || saveTrade.isPending || uploading} className="h-9 max-w-[min(100%,22rem)] rounded-md border bg-background px-3 text-sm" value={target.id} onChange={e => { setSelectedId(e.target.value); setEditing(null); setReversing(null); setUploadResult(null); setError(""); setNotice(""); }}>
+            {!embedded && <select aria-label="InvIT holding" disabled={busy} className="h-9 max-w-[min(100%,22rem)] rounded-md border bg-background px-3 text-sm" value={target.id} onChange={e => { setSelectedId(e.target.value); setEditing(null); setReversing(null); setUploadResult(null); setError(""); setNotice(""); }}>
               {targets.map(item => <option key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</option>)}
-            </select>
+            </select>}
             <Button type="button" variant="outline" onClick={exportCsv}><Download className="mr-2 size-4" />Export CSV</Button>
           </div>
         </div>
@@ -298,6 +305,7 @@ export function InvitWorkbench({ targets }: { targets: Target[] }) {
         {!entityId && <div role="alert" className="rounded-md border border-amber-400/60 bg-amber-50 p-3 text-sm text-amber-950">This InvIT has no linked entity. Link its holding owner before entering audited records.</div>}
         {(query.isError || error) && <div role="alert" className="flex flex-wrap items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" /><span className="flex-1">{error || errorMessage(query.error)}</span>{query.isError && <Button type="button" size="sm" variant="outline" onClick={() => void query.refetch()}><RefreshCw className="mr-2 size-3.5" />Retry load</Button>}</div>}
         {notice && <p role="status" className="rounded-md border border-emerald-700/20 bg-emerald-700/5 p-2.5 text-sm text-emerald-800">{notice}</p>}
+        <fieldset disabled={busy} className="min-w-0 space-y-5">
         {query.isLoading ? <div className="grid animate-pulse gap-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Loading InvIT register">{Array.from({ length: 6 }, (_, i) => <div key={i} className="h-20 rounded-md bg-muted" />)}</div> : query.isSuccess && <>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
             <Metric label="Gross distributions" value={money(summary.gross, target.currency)} />
@@ -442,6 +450,7 @@ export function InvitWorkbench({ targets }: { targets: Target[] }) {
             {!projection.adjustments?.length ? <p className="mt-1 text-xs text-muted-foreground">No capital repayment adjustments projected.</p> : <div className="mt-2 space-y-1">{projection.adjustments.map((adj: any, index: number) => <p key={`${adj.distributionId}-${adj.lotId}-${index}`} className="flex flex-wrap justify-between gap-2 border-t pt-1.5 text-xs"><span>{adj.rule} · lot {adj.lotId} · {adj.reason || "Reviewed allocation"}</span><span>Cost reduction {money(adj.costReduction, target.currency)} · taxable capital {money(adj.taxableCapital, target.currency)}</span></p>)}</div>}
           </section>
         </>}
+        </fieldset>
       </CardContent>
     </Card>
   </section>;
