@@ -49,6 +49,45 @@ async function prepare(page: Page, options: { empty?: boolean; failHistory?: boo
   return writes;
 }
 
+for (const conflict of [false, true]) {
+  test(`PE fund edit uses an audited correction and ${conflict ? "keeps the draft on conflict" : "refreshes the saved balances"}`, async ({ page }) => {
+    const unexpected = await prepare(page);
+    let current = { ...fund };
+    const posted: any[] = [];
+    await page.route("**/api/private-equity", route => route.fulfill({ json: [current] }));
+    await page.route("**/api/holding-corrections/private_equity/fund", async route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: {
+        sourceKind: "IMPORTED", version: 4, editableFields: Object.keys(current), effectiveValues: current,
+      } });
+      const body = route.request().postDataJSON();
+      posted.push(body);
+      if (conflict) return route.fulfill({ status: 409, json: { message: "Another user changed this fund. Review the latest values." } });
+      current = { ...current, ...body.changes };
+      return route.fulfill({ json: { effectiveValues: current, version: 5 } });
+    });
+    await page.getByTestId("fixture-asset").selectOption("privateEquity");
+    await page.getByTestId("button-pe-view-flat").click();
+    await page.getByTestId("button-actions-pe-fund").click();
+    await page.getByRole("menuitem", { name: "Edit fund" }).click();
+    await page.getByTestId("input-pe-called").fill("10000000");
+    await page.getByTestId("input-pe-nav").fill("3745000");
+    await page.getByTestId("button-pe-submit").click();
+    await expect.poll(() => posted.length).toBe(1);
+    expect(posted[0].expectedVersion).toBe(4);
+    expect(posted[0].changes).toEqual({ calledCapital: 10000000, nav: 3745000 });
+    if (conflict) {
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(page.getByTestId("input-pe-nav")).toHaveValue("3745000");
+      await expect(page.getByText("Another user changed this fund. Review the latest values.", { exact: true })).toBeVisible();
+    } else {
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByText("Fund updated", { exact: true })).toBeVisible();
+      expect(current.nav).toBe(3745000);
+    }
+    expect(unexpected).toEqual([]);
+  });
+}
+
 test("PE reuses Alternatives distribution controls, saves without a bank link and refreshes capital columns", async ({ page }) => {
   const unexpected = await prepare(page);
   const records: any[] = [{

@@ -96,6 +96,7 @@ export default function PrivateEquity() {
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingOriginal, setEditingOriginal] = useState<Record<string, any>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
   const [form, setForm] = useState({ ...EMPTY_FORM });
@@ -141,10 +142,14 @@ export default function PrivateEquity() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: any }) => api.updatePrivateEquityFund(id, data),
+    mutationFn: ({ id, data }: { id: string; data: any }) => api.updatePrivateEquityFund(id, data, editingOriginal),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["private-equity"] });
       queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["private-equity", editingId] });
+      queryClient.invalidateQueries({ queryKey: ["pe-aif-statements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["family-summary"] });
       setShowCreate(false);
       setEditingId(null);
       setForm({ ...EMPTY_FORM });
@@ -297,6 +302,7 @@ export default function PrivateEquity() {
   };
 
   const openEdit = (fund: any) => {
+    setEditingOriginal({ ...fund });
     setForm({
       fundName: fund.fundName || "",
       entityId: fund.entityId || "",

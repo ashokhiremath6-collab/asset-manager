@@ -1,6 +1,7 @@
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
 import { alternativeUnitCorrection } from "./alternative-unit-correction";
 import { reviewedGmrHolding } from "./reviewed-gmr-history";
+import { effectivePrivateEquityMultiples } from "@shared/private-equity-metrics";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -108,7 +109,7 @@ const adapters: Record<HoldingFamily, Adapter> = {
   },
   private_equity: {
     table: privateEquityFunds,
-    editable: ["fundName", "entityId", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "currency", "status", "investmentDate", "maturityDate", "notes", "latestEntryDate"],
+    editable: ["fundName", "entityId", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "irr", "currency", "status", "investmentDate", "maturityDate", "notes", "latestEntryDate"],
     sourceKind: conservativeImported,
     tenantRecord: directTenantRecord(privateEquityFunds),
   },
@@ -138,6 +139,11 @@ export function applyHoldingCorrectionOverlay(
   // Derive after replaying delta-only corrections. This keeps quantity/price
   // corrections responsive to future source refreshes without persisting a
   // stale copied total in the correction delta.
+  if (family === "private_equity" && corrections.some(correction =>
+    correction.afterValues != null && typeof correction.afterValues === "object" &&
+    ["calledCapital", "distributions", "nav"].some(field => field in (correction.afterValues as object)))) {
+    return { ...overlaid, ...effectivePrivateEquityMultiples(overlaid) };
+  }
   if (family !== "private_investment") return family === "equity_holding" ? reviewedGmrHolding(reviewedVarunPurchaseCost(overlaid)) : overlaid;
   const priced = normalizePrivateInvestmentPricing(overlaid);
   // A stated/imported IRR remains evidence until a correction changes an input
@@ -195,6 +201,7 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
     if (nonnegativeFields.has(key) && value !== null && typeof value !== "number") {
       throw new Error(`${key} must be a number or null`);
     }
+    if (key === "irr" && value !== null && typeof value !== "number") throw new Error("irr must be a number or null");
     if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${key} must be finite`);
     if (typeof value === "number" && nonnegativeFields.has(key) && value < 0) {
       throw new Error(`${key} must not be negative`);

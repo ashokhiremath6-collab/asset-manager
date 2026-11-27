@@ -2,6 +2,7 @@ import { uploadBankStatementPreview } from "./bank-statement-upload";
 import { queryClient } from "./queryClient";
 import { submitReviewedPmsStatement } from "./pms-statement-submit";
 import { fetchDashboardBridge } from "./dashboard-bridge-stream";
+import { savePrivateEquityFund } from "./save-private-equity-fund";
 import type { BrokerCashView } from "@shared/broker-cash";
 
 const API_BASE = "/api";
@@ -856,8 +857,8 @@ export const api = {
   getPrivateEquityFund: (id: string) => fetchAPI(`/private-equity/${id}`),
   createPrivateEquityFund: (data: any) =>
     fetchAPI("/private-equity", { method: "POST", body: JSON.stringify(data) }),
-  updatePrivateEquityFund: (id: string, data: any) =>
-    fetchAPI(`/private-equity/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  updatePrivateEquityFund: (id: string, data: any, original: Record<string, any>) =>
+    savePrivateEquityFund(fetchAPI, id, data, original),
   deletePrivateEquityFund: (id: string) =>
     fetchAPI(`/private-equity/${id}`, { method: "DELETE" }),
 
