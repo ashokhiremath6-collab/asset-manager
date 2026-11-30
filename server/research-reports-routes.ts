@@ -118,7 +118,7 @@ type ResolvedPublicTarget = {
   addresses: Array<{ address: string; family: 4 | 6 }>;
 };
 
-async function resolveSafePublicHttpsUrl(rawUrl: string): Promise<ResolvedPublicTarget> {
+export async function resolveSafePublicHttpsUrl(rawUrl: string): Promise<ResolvedPublicTarget> {
   let url: URL;
   try {
     url = new URL(rawUrl);

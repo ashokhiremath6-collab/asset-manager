@@ -27,6 +27,7 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
 import MutualFundDossier from "@/components/MutualFundDossier";
 import ResearchReportsTab from "@/components/ResearchReportsTab";
+import AnnualReportsTab from "@/components/AnnualReportsTab";
 import { ValuationStatus } from "@/components/ValuationStatus";
 import ScreenerPriceChart from "@/components/ScreenerPriceChart";
 
@@ -1764,12 +1765,13 @@ function CompanyDossier({ company: initialCompany, onBack, market }: { company: 
       </div>
 
       <Tabs defaultValue={isFundLike ? "holdings" : "metrics"} className="w-full">
-        <TabsList className={`w-full overflow-x-auto justify-start md:grid ${isFundLike ? "md:grid-cols-9" : "md:grid-cols-8"}`}>
+        <TabsList className="w-full overflow-x-auto justify-start md:grid md:grid-cols-9">
           {isFundLike && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
           <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
           <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
           <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
           <TabsTrigger value="research-reports"><FolderOpen className="size-3.5 mr-1.5" />Research Reports</TabsTrigger>
+          {!isFundLike && <TabsTrigger value="annual-reports"><BookOpen className="size-3.5 mr-1.5" />Annual Reports</TabsTrigger>}
           <TabsTrigger value="transactions" data-testid="tab-transactions"><History className="size-3.5 mr-1.5" />Transactions</TabsTrigger>
           <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
@@ -2170,6 +2172,9 @@ function CompanyDossier({ company: initialCompany, onBack, market }: { company: 
         <TabsContent value="research-reports" className="mt-4">
           <ResearchReportsTab companyId={company.id} />
         </TabsContent>
+        {!isFundLike && <TabsContent value="annual-reports" className="mt-4">
+          <AnnualReportsTab companyId={company.id} companyName={company.name} />
+        </TabsContent>}
 
         <TabsContent value="thesis" className="mt-4">
           <Card>

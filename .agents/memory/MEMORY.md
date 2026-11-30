@@ -148,3 +148,4 @@
 - [Restricted investor presentation](restricted-investor-presentation.md) — use the main app's shared views for owner-restricted access, not a separately simplified investment interface.
 - [Alternatives production types](alternatives-production-type-constraint.md) — live cash-flow constraints can lag development even when the managed publish diff reports no changes.
 - [Alternatives fund statement](alternatives-fund-statement.md) — follow the 19-column workbook; separate capital from cost and cash receipts from realized gains.
+- [Annual report evidence](annual-report-evidence.md) — Indian/global scope; search failures are not missing reports, and chunk omissions cannot establish whole-report absence.

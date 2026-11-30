@@ -216,6 +216,7 @@ import {
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, getCasSession, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
+import { registerAnnualReportRoutes } from "./annual-report-routes";
 import { registerIiflHistoricalReportRoutes } from "./iifl-historical-report-routes";
 import {
   applyLrsCurrentView,
@@ -28083,6 +28084,7 @@ Respond with ONLY valid JSON:
   // ── MF Reconciliation routes (task #94) ──────────────────────────────────
   registerMfReconciliationRoutes(app, requireAuth, getUserId);
   registerResearchReportRoutes(app);
+  registerAnnualReportRoutes(app);
 
   // Prices and market classifications refresh once per Indian business day at
   // 4:15 PM IST. Normal page requests only consume the persisted result.
