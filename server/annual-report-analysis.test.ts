@@ -101,6 +101,29 @@ test("long report metadata does not reject analysis or truncate its descriptions
   assert.deepEqual(report.findings, [finding]);
 });
 
+test("extra or verbose excerpt limitation notes do not reject verified findings", async () => {
+  const notes = Array.from({ length: 9 }, (_, index) =>
+    `Excerpt-only note ${index}: ${"This excerpt does not establish whole-report coverage. ".repeat(12)}`);
+  const report = await analyzeAnnualReport(
+    { pages, totalPages: 3, companyName: "Example Industries", financialYear: "2025" },
+    async () => ({
+      reportedCompany: "Example Industries", reportedPeriod: "2025", documentType: "Annual report",
+      findings: [finding], limitations: notes,
+    }),
+  );
+  assert.deepEqual(report.findings, [finding]);
+  assert.ok(report.limitations.every(note => !note.includes("Excerpt-only note")));
+  assert.ok(report.limitations.some(note => note.includes("no extractable text")));
+  await assert.rejects(() => analyzeAnnualReport(
+    { pages, totalPages: 2, companyName: "Example Industries", financialYear: "2025" },
+    async () => ({
+      reportedCompany: null, reportedPeriod: null, documentType: null,
+      findings: [{ ...finding, citations: [{ page: 2, quote: "Revenue was INR 100 crore" }] }],
+      limitations: notes,
+    }),
+  ), /verifiable page-cited/);
+});
+
 test("a readable PDF is extracted with real physical page numbers", async () => {
   const content = `BT /F1 11 Tf 40 750 Td (${("Example Industries annual report 2025 revenue and cash flow. ").repeat(12)}) Tj ET`;
   const objects = [

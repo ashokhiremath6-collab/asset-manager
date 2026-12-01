@@ -94,7 +94,9 @@ const chunkResult = z.object({
   reportedPeriod: z.string().nullable(),
   documentType: z.string().nullable(),
   findings: z.array(annualFindingSchema).max(18),
-  limitations: z.array(z.string().max(500)).max(6),
+  // These excerpt-local notes never establish whole-report coverage; the engine
+  // derives its own limitations below. Extra notes must not discard findings.
+  limitations: z.array(z.string()),
 });
 type ChunkResult = z.infer<typeof chunkResult>;
 type ReadChunk = (text: string, company: string, year: string, signal: AbortSignal) => Promise<ChunkResult>;
