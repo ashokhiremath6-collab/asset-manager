@@ -88,9 +88,11 @@ export function validateAnnualFindings(findings: AnnualFinding[], pages: ReportP
 }
 
 const chunkResult = z.object({
-  reportedCompany: z.string().max(240).nullable(),
-  reportedPeriod: z.string().max(160).nullable(),
-  documentType: z.string().max(160).nullable(),
+  // Descriptive model output is already bounded by the response token budget.
+  // Preserve full metadata rather than rejecting an otherwise usable analysis.
+  reportedCompany: z.string().nullable(),
+  reportedPeriod: z.string().nullable(),
+  documentType: z.string().nullable(),
   findings: z.array(annualFindingSchema).max(18),
   limitations: z.array(z.string().max(500)).max(6),
 });

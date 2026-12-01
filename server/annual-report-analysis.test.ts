@@ -85,6 +85,22 @@ test("analysis separates interpretations, keeps verified citations and drops uns
   })), /verifiable page-cited/);
 });
 
+test("long report metadata does not reject analysis or truncate its descriptions", async () => {
+  const metadata = {
+    reportedCompany: "Example Industries Limited and its consolidated subsidiaries ".repeat(6),
+    reportedPeriod: "Financial year ended 31 March 2025 with comparative financial statements for the preceding reporting period. ".repeat(3),
+    documentType: "Integrated annual report including standalone and consolidated financial statements and the independent auditor reports. ".repeat(3),
+  };
+  const report = await analyzeAnnualReport(
+    { pages, totalPages: 2, companyName: "Example Industries", financialYear: "2024–25" },
+    async () => ({ ...metadata, findings: [finding], limitations: [] }),
+  );
+  assert.equal(report.reportedCompany, metadata.reportedCompany);
+  assert.equal(report.reportedPeriod, metadata.reportedPeriod);
+  assert.equal(report.documentType, metadata.documentType);
+  assert.deepEqual(report.findings, [finding]);
+});
+
 test("a readable PDF is extracted with real physical page numbers", async () => {
   const content = `BT /F1 11 Tf 40 750 Td (${("Example Industries annual report 2025 revenue and cash flow. ").repeat(12)}) Tj ET`;
   const objects = [
