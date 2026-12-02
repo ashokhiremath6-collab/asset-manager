@@ -32,6 +32,11 @@ import type { InsurancePolicy } from "@shared/schema";
 import { totalInsurancePremiumPaid } from "@shared/insurance-premium";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
+  groupCarPolicies,
+  insuranceCoverageStatus,
+  insuranceTodayIso,
+} from "@shared/insurance-register-groups";
+import {
   insuranceInvestmentValue,
   resolvedInsuranceCategory,
   resolvedInsurancePurpose,
@@ -49,10 +54,10 @@ import { InsuranceRenewalHistory } from "@/components/InsuranceRenewalHistory";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
-  HOME: "Home insurance",
-  MEDICLAIM: "Mediclaim",
-  TRAVEL: "Travel",
-  OTHER: "Other protection",
+  HOME: "Home insurance policies",
+  MEDICLAIM: "Medical policies",
+  TRAVEL: "Travel policies",
+  OTHER: "Other protection policies",
 };
 
 type DocumentMetadata = {
@@ -132,22 +137,29 @@ function documentMetadata(policy: RegisterPolicy): DocumentMetadata | null {
   return policy.document || policy.attachment || policy.documentMetadata || policy.attachmentMetadata || null;
 }
 
-function policyState(policy: RegisterPolicy): "Active" | "Expired" | "Expiring soon" | "Archived" {
-  if (policy.archivedAt) return "Archived";
-  const end = assetDateToIso(policyEndDate(policy));
-  if (!end) return "Active";
-  const today = new Date();
-  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-  if (end < todayIso) return "Expired";
-  const warningDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
-  const warningIso = `${warningDate.getFullYear()}-${String(warningDate.getMonth() + 1).padStart(2, "0")}-${String(warningDate.getDate()).padStart(2, "0")}`;
-  return end <= warningIso ? "Expiring soon" : "Active";
+type PolicyState = "Active" | "Renewal due" | "Expired" | "Scheduled" | "Check dates" | "Inactive" | "Archived";
+
+function policyCoverage(policy: RegisterPolicy) {
+  return insuranceCoverageStatus(policy, insuranceTodayIso());
 }
 
-function stateBadge(state: ReturnType<typeof policyState>) {
+function policyState(policy: RegisterPolicy): PolicyState {
+  const state = policyCoverage(policy).state;
+  if (state === "ARCHIVED") return "Archived";
+  if (state === "INACTIVE") return "Inactive";
+  if (state === "EXPIRED") return "Expired";
+  if (state === "RENEWAL_DUE") return "Renewal due";
+  if (state === "UPCOMING") return "Scheduled";
+  if (state === "UNKNOWN") return "Check dates";
+  return "Active";
+}
+
+function stateBadge(state: PolicyState) {
   if (state === "Expired") return "bg-destructive/10 text-destructive border-destructive/20";
-  if (state === "Expiring soon") return "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30";
+  if (state === "Renewal due") return "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30";
   if (state === "Archived") return "bg-muted text-muted-foreground border-border";
+  if (state === "Scheduled") return "bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-500/30";
+  if (state === "Check dates" || state === "Inactive") return "bg-muted text-muted-foreground border-border";
   return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
 }
 
@@ -229,6 +241,9 @@ export default function InsurancePolicies() {
   const archivedPolicies = policies.filter((policy) => !!policy.archivedAt);
   const currentPolicies = policies.filter((policy) => !policy.archivedAt);
   const protectionPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
+  const carProtectionPolicies = policies.filter((policy) =>
+    resolvedInsurancePurpose(policy) === "PROTECTION" && resolvedInsuranceCategory(policy) === "CARS");
+  const carGroups = groupCarPolicies(carProtectionPolicies);
   const investmentPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
   const totalPremium = currencyTotals(currentPolicies, "premium");
   const missingPaidYears = currentPolicies.filter(policy =>
@@ -237,8 +252,11 @@ export default function InsurancePolicies() {
   const totalCover = currencyTotals(protectionPolicies, "cover");
   const totalInvestmentValue = investmentPolicies.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
   const activeCount = currentPolicies.filter((policy) => policyState(policy) === "Active").length;
-  const dueSoonPolicies = currentPolicies.filter((policy) => policyState(policy) === "Expiring soon");
+  const dueSoonPolicies = currentPolicies.filter((policy) => policyState(policy) === "Renewal due");
   const expiredPolicies = currentPolicies.filter((policy) => policyState(policy) === "Expired");
+  const scheduledCount = currentPolicies.filter((policy) => policyState(policy) === "Scheduled").length;
+  const checkDatesCount = currentPolicies.filter((policy) => policyState(policy) === "Check dates").length;
+  const inactiveCount = currentPolicies.filter((policy) => policyState(policy) === "Inactive").length;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
 
   return (
@@ -273,7 +291,16 @@ export default function InsurancePolicies() {
       <ManualCashFlowEntryPanel title="Investment policy cash-flow entry" targets={investmentPolicies.map((policy) => ({ assetClass: "INSURANCE_INVESTMENT" as const, id: policy.id, name: policy.policyName, currency: "INR" }))} />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <SummaryCard label="Current policies" value={String(currentPolicies.length)} detail={`${activeCount} active · ${archivedPolicies.length} archived`} testId="text-total-policies" />
+        <SummaryCard label="Current policies" value={String(currentPolicies.length)}
+          detail={[
+            `${activeCount} active`,
+            dueSoonPolicies.length ? `${dueSoonPolicies.length} renewal due` : "",
+            scheduledCount ? `${scheduledCount} scheduled` : "",
+            checkDatesCount ? `${checkDatesCount} check dates` : "",
+            inactiveCount ? `${inactiveCount} inactive` : "",
+            `${archivedPolicies.length} archived`,
+          ].filter(Boolean).join(" · ")}
+          testId="text-total-policies" />
         <SummaryCard label="Annual premium paid" value={totalPremium} detail="Separate totals by currency" privateValue testId="text-total-premium" />
         <SummaryCard label="Total premium paid" value={totalPaid}
           detail={missingPaidYears ? `Add paid years for ${missingPaidYears} ${missingPaidYears === 1 ? "policy" : "policies"} to calculate this` : "Annual premium × paid years · separate currencies"}
@@ -288,7 +315,7 @@ export default function InsurancePolicies() {
             <AlertTriangle className={`mt-0.5 h-5 w-5 shrink-0 ${expiredPolicies.length > 0 ? "text-destructive" : "text-amber-600"}`} />
             <div>
               {expiredPolicies.length > 0 && (
-                <p className="font-semibold text-destructive">{expiredPolicies.length} {expiredPolicies.length === 1 ? "policy has" : "policies have"} expired — there is currently no cover.</p>
+                <p className="font-semibold text-destructive">{expiredPolicies.length} {expiredPolicies.length === 1 ? "policy has" : "policies have"} expired — check for replacement cover in the sections below.</p>
               )}
               {dueSoonPolicies.length > 0 && (
                 <p className="font-medium text-amber-800 dark:text-amber-300">{dueSoonPolicies.length} {dueSoonPolicies.length === 1 ? "policy is" : "policies are"} due for renewal within 30 days.</p>
@@ -301,42 +328,98 @@ export default function InsurancePolicies() {
 
       {isLoading ? (
         <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>
-      ) : policies.length === 0 ? (
-        <Card>
-          <CardContent className="py-14 text-center">
-            <Shield className="mx-auto mb-3 h-12 w-12 text-muted-foreground/30" />
-             <p className="font-medium">No insurance policies in this owner view.</p>
-             <p className="mt-1 text-sm text-muted-foreground">Add a protection or investment-linked policy to begin.</p>
-          </CardContent>
-        </Card>
       ) : (
         <div className="space-y-6">
+          {policies.length === 0 && (
+            <Card><CardContent className="py-5 text-sm text-muted-foreground">
+              No insurance policies are recorded in this owner view. Empty categories remain listed below for register completeness.
+            </CardContent></Card>
+          )}
           <section className="space-y-4">
             <div className="flex items-start gap-2">
               <ShieldCheck className="h-5 w-5 text-emerald-600" />
               <div><h2 className="font-semibold">Protection policies</h2><p className="text-xs text-muted-foreground">Cover and premiums do not count toward net worth.</p></div>
             </div>
-            {protectionPolicies.length === 0 && (
-              <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">No protection policies in this owner view.</CardContent></Card>
-            )}
-            {(["CARS", "HOME", "MEDICLAIM", "TRAVEL", "OTHER"] as InsuranceCategory[])
-              .filter((category) => protectionPolicies.some((policy) => resolvedInsuranceCategory(policy) === category))
-              .map((category) => (
-              <PolicySection
-                key={category}
-                title={CATEGORY_LABELS[category]}
-                description=""
-                policies={protectionPolicies.filter((policy) => resolvedInsuranceCategory(policy) === category)}
-                emptyMessage={`No ${CATEGORY_LABELS[category].toLowerCase()} policies.`}
-                entityMap={entityMap}
-                showInvestmentValue={false}
-                onEdit={setEditingPolicy}
-                onRenew={setRenewingPolicy}
-                onDelete={(id) => deleteMutation.mutate(id)}
-                onRemoveDocument={(id) => removeDocumentMutation.mutate(id)}
-                onDocumentChanged={refresh}
-              />
-              ))}
+            <details open className="rounded-lg border border-border/80 bg-card">
+              <summary className="cursor-pointer list-none border-b bg-muted/30 px-4 py-3 font-semibold marker:hidden">
+                <span className="flex items-center justify-between gap-3">
+                  <span>Cars</span><span className="text-xs font-normal text-muted-foreground">{carGroups.length} recorded vehicle {carGroups.length === 1 ? "group" : "groups"}</span>
+                </span>
+              </summary>
+              <div className="space-y-3 p-3 sm:p-4">
+                <p className="text-xs text-muted-foreground">This list is derived from recorded policies and is not a complete vehicle inventory. Status reflects recorded dates, not insurer verification.</p>
+                {carGroups.length === 0 ? (
+                  <p className="rounded-md border border-dashed px-4 py-5 text-sm text-muted-foreground">No car policies recorded.</p>
+                ) : carGroups.map((group) => (
+                  <section key={group.key} className="overflow-hidden rounded-md border bg-background">
+                    <div className="flex flex-col gap-2 border-b bg-muted/20 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <h3 className="font-semibold">{group.title}</h3>
+                        <p className="mt-1 text-xs font-medium text-foreground">Recorded cover status: {group.coverage.label}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">{group.coverage.comment}</p>
+                        {!group.policies.length && (
+                          <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                            No current recorded cover. Review Archives or record a renewal when available.
+                          </p>
+                        )}
+                      </div>
+                      {group.coverage.renewalDate && (
+                        <p className="shrink-0 text-xs text-muted-foreground">Renewal due {formatAssetDate(group.coverage.renewalDate)}</p>
+                      )}
+                    </div>
+                    {group.policies.length > 0 && (
+                      <div className="p-3 sm:p-4">
+                        <PolicySection
+                          title="Recorded policies"
+                          description={group.title}
+                          policies={group.policies}
+                          emptyMessage="No current policy records."
+                          entityMap={entityMap}
+                          showInvestmentValue={false}
+                          onEdit={setEditingPolicy}
+                          onRenew={setRenewingPolicy}
+                          onDelete={(id) => deleteMutation.mutate(id)}
+                          onRemoveDocument={(id) => removeDocumentMutation.mutate(id)}
+                          onDocumentChanged={refresh}
+                        />
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </details>
+            {(["MEDICLAIM", "TRAVEL", "HOME", "OTHER"] as InsuranceCategory[]).map((category) => {
+              const categoryPolicies = protectionPolicies.filter((policy) => resolvedInsuranceCategory(policy) === category);
+              return (
+                <details key={category} open className="rounded-lg border border-border/80 bg-card">
+                  <summary className="cursor-pointer list-none border-b bg-muted/30 px-4 py-3 font-semibold marker:hidden">
+                    <span className="flex items-center justify-between gap-3">
+                      <span>{CATEGORY_LABELS[category]}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{categoryPolicies.length} {categoryPolicies.length === 1 ? "policy" : "policies"}</span>
+                    </span>
+                  </summary>
+                  <div className="p-3 sm:p-4">
+                    {categoryPolicies.length === 0 ? (
+                      <p className="rounded-md border border-dashed px-4 py-5 text-sm text-muted-foreground">No {CATEGORY_LABELS[category].toLowerCase()} recorded.</p>
+                    ) : (
+                      <PolicySection
+                        title={CATEGORY_LABELS[category]}
+                        description=""
+                        policies={categoryPolicies}
+                        emptyMessage={`No ${CATEGORY_LABELS[category].toLowerCase()} recorded.`}
+                        entityMap={entityMap}
+                        showInvestmentValue={false}
+                        onEdit={setEditingPolicy}
+                        onRenew={setRenewingPolicy}
+                        onDelete={(id) => deleteMutation.mutate(id)}
+                        onRemoveDocument={(id) => removeDocumentMutation.mutate(id)}
+                        onDocumentChanged={refresh}
+                      />
+                    )}
+                  </div>
+                </details>
+              );
+            })}
           </section>
           <PolicySection
             title="Investment policies"
@@ -531,6 +614,8 @@ function PolicySection({
 function PolicyTableRow(props: PolicyDisplayProps) {
   const { policy, ownerName, onEdit, onRenew, onDelete, onRemoveDocument, onDocumentChanged, showInvestmentValue, readOnly } = props;
   const state = policyState(policy);
+  const coverageComment = resolvedInsuranceCategory(policy) !== "CARS" && resolvedInsurancePurpose(policy) === "PROTECTION"
+    ? policyCoverage(policy).comment : "";
   return (
     <tr className="align-top hover:bg-muted/20" data-testid={`row-policy-${policy.id}`}>
       <td className="px-4 py-4">
@@ -538,6 +623,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
           {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<span className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</span>
           <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
         </div>
+        {coverageComment && <p className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground">{coverageComment}</p>}
         <p className="mt-1 text-sm font-semibold text-foreground" data-testid={`text-policy-insurer-${policy.id}`}>{policy.insurer || "Insurer not specified"}</p>
         <p className="mt-0.5 font-mono text-xs text-muted-foreground">{policy.policyNumber}</p>
         {renewalParentId(policy) && <p className="mt-1 text-[11px] text-primary">Renewal effective {formatAssetDate(policy.startDate)} · linked policy history below</p>}
@@ -584,6 +670,8 @@ function PolicyTableRow(props: PolicyDisplayProps) {
 function PolicyCard(props: PolicyDisplayProps) {
   const { policy, ownerName, onEdit, onRenew, onDelete, onRemoveDocument, onDocumentChanged, showInvestmentValue, readOnly } = props;
   const state = policyState(policy);
+  const coverageComment = resolvedInsuranceCategory(policy) !== "CARS" && resolvedInsurancePurpose(policy) === "PROTECTION"
+    ? policyCoverage(policy).comment : "";
   return (
     <div className="space-y-4 p-4" data-testid={`card-policy-${policy.id}`}>
       <div className="flex items-start justify-between gap-3">
@@ -592,6 +680,7 @@ function PolicyCard(props: PolicyDisplayProps) {
             {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<h3 className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
             <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
           </div>
+          {coverageComment && <p className="mt-1 text-xs leading-5 text-muted-foreground">{coverageComment}</p>}
           <p className="mt-1 text-sm leading-5">
             <span className="font-semibold text-foreground" data-testid={`text-policy-insurer-${policy.id}`}>{policy.insurer || "Insurer not specified"}</span>
             <span className="text-muted-foreground"> · <span className="font-mono text-xs">{policy.policyNumber}</span></span>

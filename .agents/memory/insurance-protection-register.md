@@ -56,3 +56,9 @@ Total premium paid is annual premium multiplied by the *confirmed number of paid
 **Why:** The user chose paid-year calculation rather than separately entering a lifetime total. Policy duration does not prove a payment was made on each anniversary; confusing the annual premium with total paid overstates cash outflow.
 
 **How to apply:** Show annual premium separately. Leave lifetime total unavailable on legacy policies until paid years are confirmed; keep premium and cover currencies independent and do not include premiums in net worth.
+
+Treat a car and its individual policies as different things when explaining coverage. Several policies can cover the same vehicle; one expired policy does not establish that the car has no other cover.
+
+**Why:** The user wants a subsection for each car, a clear validity comment and its renewal deadline, alongside separate Medical, Travel and Home insurance categories.
+
+**How to apply:** Describe recorded evidence rather than claiming insurer verification. Use an identified vehicle within its owner scope, preserve individual policy terms and archives, and flag missing dates or identity instead of assuming cover. A list derived from policy records cannot establish that every owned vehicle has been registered.
