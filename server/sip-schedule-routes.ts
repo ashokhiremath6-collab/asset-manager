@@ -1,7 +1,8 @@
 import type { Express, Request, Response } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import { entities, sipSchedules } from "@shared/schema";
-import { normalizedFolio, projectSipInstalments, sipScheduleInput, sipSchedulePatch, validateSipDates } from "@shared/sip-schedules";
+import { normalizedFolio, projectSipInstalments, sipPauseWindows, sipReviewKey, sipScheduleInput, sipSchedulePatch, validateSipDates } from "@shared/sip-schedules";
+import { z } from "zod";
 import { checkTenantRole, hasRole, resolveActiveTenantId, withTenantDbContext, type TenantDbTx } from "./tenantContext";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { storage } from "./storage";
@@ -18,7 +19,7 @@ async function validateOwnerAndOverlap(tx: TenantDbTx, tenantId: string,
   const overlap = existing.find(row => row.id !== excludeId &&
     row.entityId === input.entityId && normalizedFolio(row.folio) === normalizedFolio(input.folio) &&
     row.plan === input.plan && row.option === input.option &&
-    ((row.isin && input.isin && row.isin === input.isin) || nameKey(row.schemeName) === nameKey(input.schemeName)) &&
+    ((!row.isin || !input.isin || row.isin === input.isin) || nameKey(row.schemeName) === nameKey(input.schemeName)) &&
     row.startDate <= (input.endDate || "9999-12-31") && input.startDate <= (row.endDate || "9999-12-31"));
   if (overlap) throw new Error("An overlapping SIP schedule already exists for this investor, fund and folio. Edit that schedule instead of creating a duplicate.");
 }
@@ -51,10 +52,50 @@ export function registerSipScheduleRoutes(app: Express) {
             ...schedule, plan: schedule.plan as "DIRECT" | "REGULAR",
             option: schedule.option as "GROWTH" | "IDCW", status: schedule.status as "ACTIVE" | "PAUSED",
           }, trades.filter(trade => /^(?:mutual_fund|MUTUAL_FUND|EQUITY_MF)$/.test(trade.assetType || "") &&
-            (trade.currency || "INR") === "INR"), todayIst()),
+            (trade.currency || "INR") === "INR"), todayIst(),
+          (Array.isArray(schedule.audit) ? schedule.audit : []).filter((event: any) =>
+            event.action === "CONFIRM_MATCH" && event.reviewKey === sipReviewKey(schedule)) as any,
+          sipPauseWindows(schedule.audit)),
         })) };
       });
       res.json(result);
+    } catch (error) { fail(res, error); }
+  });
+  app.post("/api/sip-schedules/:id/matches", async (req, res) => {
+    const context = await scope(req, res, true); if (!context) return;
+    try {
+      const input = z.object({
+        version: z.number().int().positive(), month: z.string().regex(/^\d{4}-\d{2}$/),
+        tradeId: z.string().min(1), fingerprint: z.string().max(3000), verified: z.literal(true),
+      }).strict().parse(req.body);
+      const { tenantId, userId } = context;
+      const result = await withTenantDbContext(userId, tenantId, async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sip-schedules:${tenantId}`}))`);
+        const [schedule] = await tx.select().from(sipSchedules).where(and(
+          eq(sipSchedules.id, String(req.params.id)), eq(sipSchedules.tenantId, tenantId)));
+        if (!schedule) return { status: 404, body: { message: "SIP schedule not found." } };
+        if (schedule.version !== input.version)
+          return { status: 409, body: { message: "The schedule changed. Refresh and review again." } };
+        const trades = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx))
+          .filter(trade => /^(?:mutual_fund|MUTUAL_FUND|EQUITY_MF)$/.test(trade.assetType || "") && (trade.currency || "INR") === "INR");
+        const instalments = projectSipInstalments({ ...schedule, plan: schedule.plan as "DIRECT" | "REGULAR",
+          option: schedule.option as "GROWTH" | "IDCW", status: schedule.status as "ACTIVE" | "PAUSED" }, trades, todayIst(), [], sipPauseWindows(schedule.audit));
+        const instalment = instalments.find(row => row.month === input.month);
+        const trade = instalment?.transactions.find(row => row.id === input.tradeId &&
+          row.fingerprint === input.fingerprint && row.amount > 0 && row.units > 0);
+        const current = trades.find(row => row.id === input.tradeId);
+        if (!trade || !current || current.needsReview)
+          return { status: 409, body: { message: "The exact recorded purchase or fund identity changed or needs ledger review. Nothing was linked." } };
+        const [saved] = await tx.update(sipSchedules).set({
+          version: schedule.version + 1, updatedAt: new Date(),
+          audit: [...(Array.isArray(schedule.audit) ? schedule.audit : []),
+            { action: "CONFIRM_MATCH", userId, at: new Date().toISOString(), month: input.month,
+              tradeId: trade.id, fingerprint: trade.fingerprint,
+              expectedAmount: schedule.amount, recordedAmount: trade.amount, reviewKey: sipReviewKey(schedule) }],
+        }).where(and(eq(sipSchedules.id, schedule.id), eq(sipSchedules.tenantId, tenantId))).returning();
+        return { status: 200, body: saved };
+      });
+      res.status(result.status).json(result.body);
     } catch (error) { fail(res, error); }
   });
   app.post("/api/sip-schedules", async (req, res) => {

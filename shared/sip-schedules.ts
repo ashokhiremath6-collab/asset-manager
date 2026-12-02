@@ -35,10 +35,28 @@ export type SipTrade = {
 export type SipInstalment = {
   month: string; dueDate: string; amount: number;
   status: "UPCOMING" | "AWAITING" | "OVERDUE" | "CONFIRMED" | "REVIEW";
-  reason?: string; transactions: { id: string; date: string; amount: number; units: number }[];
+  reason?: string; transactions: { id: string; date: string; amount: number; units: number; fingerprint: string }[];
 };
 export const normalizedFolio = (value: string) => value.trim().replace(/\s+/g, "").toUpperCase();
 const normalizedName = (value: string) => value.trim().replace(/\s+/g, " ").toUpperCase();
+export const sipTradeFingerprint = (trade: SipTrade) => JSON.stringify([
+  trade.id, trade.entityId, trade.accountId, trade.name, trade.isin,
+  trade.action, trade.tradeDate, trade.amount, trade.quantity, trade.needsReview || false,
+]);
+export const sipReviewKey = (schedule: Partial<Record<keyof SipScheduleInput, unknown>>) => JSON.stringify(
+  Object.keys(sipScheduleInput.shape).map(key => schedule[key as keyof SipScheduleInput] ?? null));
+export function sipPauseWindows(audit: unknown) {
+  if (!Array.isArray(audit)) return [];
+  return audit.flatMap(event => {
+    if (event.action !== "UPDATE" || event.before?.status !== "PAUSED" || event.after?.status !== "ACTIVE" ||
+        typeof event.before.pausedOn !== "string" || typeof event.at !== "string") return [];
+    const first = new Date(`${event.before.pausedOn}T00:00:00Z`);
+    first.setUTCDate(first.getUTCDate() + 1);
+    const resume = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
+      year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(event.at));
+    return [{ from: first.toISOString().slice(0, 10), until: resume }];
+  });
+}
 
 export function validateSipDates(input: SipScheduleInput) {
   if (input.endDate && input.endDate < input.startDate)
@@ -53,7 +71,9 @@ export function validateSipDates(input: SipScheduleInput) {
 
 // Expectations are projections, never financial transactions. No timer, NAV
 // estimate, or background job is allowed to turn a due date into an allotment.
-export function projectSipInstalments(schedule: SipSchedule, trades: SipTrade[], today: string): SipInstalment[] {
+export function projectSipInstalments(schedule: SipSchedule, trades: SipTrade[], today: string,
+  accepted: { month: string; tradeId: string; fingerprint: string }[] = [],
+  pausedWindows: { from: string; until: string }[] = []): SipInstalment[] {
   const [startYear, startMonth] = schedule.startDate.split("-").map(Number);
   const current = new Date(`${today}T00:00:00Z`);
   const horizon = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 2, 0))
@@ -65,27 +85,39 @@ export function projectSipInstalments(schedule: SipSchedule, trades: SipTrade[],
     const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const dueDate = `${year}-${String(month).padStart(2, "0")}-${String(Math.min(schedule.dayOfMonth, last)).padStart(2, "0")}`;
     if (dueDate > stop) break;
-    if (dueDate >= schedule.startDate) {
+    if (dueDate >= schedule.startDate && !pausedWindows.some(window => dueDate >= window.from && dueDate < window.until)) {
       const period = dueDate.slice(0, 7);
       const sameFolio = trades.filter(trade => trade.action === "BUY" && trade.entityId === schedule.entityId &&
         normalizedFolio(trade.accountId || "") === normalizedFolio(schedule.folio) &&
         trade.tradeDate.slice(0, 7) === period && trade.tradeDate <= today && trade.tradeDate >= schedule.startDate &&
         (!schedule.endDate || trade.tradeDate <= schedule.endDate));
-      const identityMatches = sameFolio.filter(trade => schedule.isin
-        ? trade.isin?.toUpperCase() === schedule.isin.toUpperCase()
-        : normalizedName(trade.name) === normalizedName(schedule.schemeName));
+      const identityMatches = sameFolio.filter(trade => {
+        const name = normalizedName(trade.name);
+        const contradictoryPlan = (schedule.plan === "DIRECT" && /\bREGULAR\b/.test(name)) ||
+          (schedule.plan === "REGULAR" && /\bDIRECT\b/.test(name));
+        if (contradictoryPlan) return false;
+        if (schedule.isin) return trade.isin?.toUpperCase() === schedule.isin.toUpperCase();
+        // A generic fund name does not prove Direct vs Regular. Keep it
+        // reviewable until an ISIN or explicit plan-specific name is recorded.
+        return normalizedName(trade.name) === normalizedName(schedule.schemeName) &&
+          (schedule.plan === "DIRECT" ? /\bDIRECT\b/ : /\bREGULAR\b/).test(name);
+      });
       const matches = identityMatches.filter(trade => !trade.needsReview &&
         trade.quantity > 0 && trade.amount != null &&
         Math.abs(trade.amount - schedule.amount) <= 0.01);
+      const reviewed = identityMatches.filter(trade => !trade.needsReview && trade.quantity > 0 &&
+        trade.amount != null && trade.amount > 0 && accepted.some(decision =>
+          decision.month === period && decision.tradeId === trade.id && decision.fingerprint === sipTradeFingerprint(trade)));
       const graceEnd = new Date(`${dueDate}T00:00:00Z`);
       graceEnd.setUTCDate(graceEnd.getUTCDate() + schedule.graceDays);
-      const status = matches.length === 1 && identityMatches.length === 1 ? "CONFIRMED"
+      const status = reviewed.length === 1 || (matches.length === 1 && identityMatches.length === 1) ? "CONFIRMED"
         : sameFolio.length ? "REVIEW" : dueDate > today ? "UPCOMING"
         : today > graceEnd.toISOString().slice(0, 10) ? "OVERDUE" : "AWAITING";
       result.push({ month: period, dueDate, amount: schedule.amount, status,
         ...(status === "REVIEW" ? { reason: "Recorded purchases need review: identity, amount, units or multiple possible instalments differ. No new purchase was created." } : {}),
-        transactions: identityMatches.map(trade => ({
+        transactions: (status === "CONFIRMED" ? (reviewed.length === 1 ? reviewed : matches) : identityMatches).map(trade => ({
           id: trade.id, date: trade.tradeDate, amount: trade.amount || 0, units: trade.quantity,
+          fingerprint: sipTradeFingerprint(trade),
         })),
       });
     }

@@ -491,7 +491,7 @@ export function reconcileFundHistory(rows: FundHistoryRow[], transactions: (type
 export function planFundHistoryBalance(
   rows: ReturnType<typeof reconcileFundHistory>,
   relevant: (typeof tradeTransactions.$inferSelect)[],
-  candidate: { units: number | null; snapshotDate: string | null; sourceName: string | null },
+  candidate: { units: number | null; snapshotDate: string | null; sourceName: string | null; purchaseValue?: number | null },
   opening?: { date: string; units: number } | null,
 ) {
   const matchedIds = new Set(rows.flatMap(r => r.status === "MATCHED" ? [r.matchedId] : []));
@@ -526,10 +526,14 @@ export function planFundHistoryBalance(
     Math.abs(candidate.units - (statementBalance! + matchedAfter)) <= tolerance;
   const openingCoversStatement = !opening || (!!cutoff && opening.date <= cutoff);
   const applyRows = openingCoversStatement && !atFullBalance && atStatementBalance
-    ? rows.filter(r => r.status === "NEW" && r.date > cutoff) : [];
+    ? rows.filter(r => r.status === "NEW" && r.date > cutoff).sort((a, b) => a.date.localeCompare(b.date)) : [];
   let projected = candidate.units || 0;
+  let projectedCost = candidate.purchaseValue ?? null;
   const canApply = applyRows.every(row => {
     if (row.action !== "BUY" && row.action !== "SELL") return false;
+    if (projectedCost != null) projectedCost = row.action === "BUY"
+      ? projectedCost + row.amount
+      : projected > 0 ? projectedCost * (projected - row.units) / projected : null;
     projected += row.action === "SELL" ? -row.units : row.units;
     return projected >= -tolerance;
   }) && !!candidate.sourceName && !/^manual entry$/i.test(candidate.sourceName.trim());
@@ -538,7 +542,7 @@ export function planFundHistoryBalance(
     rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL" || r.action === "BUY")));
   return { expectedUnits, gapUnits: candidate.units == null ? null : candidate.units - expectedUnits,
     earlierTransactions: earlier.length, extraTransactions, balanced, applyRows,
-    projectedUnits: candidate.units == null ? null : projected };
+    projectedUnits: candidate.units == null ? null : projected, projectedCost };
 }
 
 export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
@@ -616,7 +620,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   if (opening && opening.date >= firstDate) throw new Error("Opening evidence must predate every imported transaction.");
   const transactions = relevant.filter(t => t.action !== "OPENING_UNITS");
   const rows = reconcileFundHistory(source.rows, transactions);
-  const { expectedUnits, gapUnits, earlierTransactions, extraTransactions, balanced, applyRows, projectedUnits } =
+  const { expectedUnits, gapUnits, earlierTransactions, extraTransactions, balanced, applyRows, projectedUnits, projectedCost } =
     planFundHistoryBalance(rows, transactions, candidate, opening);
   // Bind confirmation to file, target, present balance and effective ledger.
   const receipt = sha(JSON.stringify([source.fileHash, candidate, opening, relevant.map(t => [
@@ -626,7 +630,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
     coverageNote: source.coverageNote,
     candidate, linkCandidates, expectedUnits, gapUnits, balanced: balanced && (!savedOpenings.length || !!opening),
     earlierTransactions, extraTransactions, receipt, opening, openingRecords,
-    applyCount: applyRows.length, projectedUnits };
+    applyCount: applyRows.length, projectedUnits, projectedCost };
 }
 
 export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
@@ -654,7 +658,9 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
     });
   }
   const applying = review.applyCount > 0;
-  const appliedRows = applying ? review.rows.filter(r => r.status === "NEW" && r.date > candidate!.snapshotDate!) : [];
+  const appliedRows = applying ? review.rows.filter(r => r.status === "NEW" && r.date > candidate!.snapshotDate!)
+    .sort((a, b) => a.date.localeCompare(b.date)) : [];
+  const saleCosts = new Map<FundHistoryRow, number | null>();
   if (applying) {
     let units = candidate!.units!;
     let cost = candidate!.purchaseValue;
@@ -669,6 +675,7 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
       }
       if (row.action !== "SELL" || units < row.units)
         throw new Error("A post-statement transaction cannot be safely applied to the holding.");
+      saleCosts.set(row, cost == null ? null : cost / units);
       const ratio = (units - row.units) / units;
       units -= row.units;
       cost = cost == null ? null : cost * ratio;
@@ -704,10 +711,8 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
       tradeDate: row.date, quantity: row.units, price: row.nav, amount: row.amount,
       currency: "INR", entryMode: apply ? "APPLIED" : "HISTORY_ONLY",
       signedCashAmount: row.action === "SELL" ? row.amount : null,
-      avgCostAtSale: apply && row.action === "SELL" && candidate!.purchaseValue != null && candidate!.units
-        ? candidate!.purchaseValue / candidate!.units : null,
-      realizedGain: apply && row.action === "SELL" && candidate!.purchaseValue != null && candidate!.units
-        ? row.amount - row.units * candidate!.purchaseValue / candidate!.units : null,
+      avgCostAtSale: saleCosts.get(row) ?? null,
+      realizedGain: saleCosts.get(row) != null ? row.amount - row.units * saleCosts.get(row)! : null,
       switchLinkState: row.action === "SWITCH_IN" ? "UNLINKED" : "NOT_APPLICABLE",
       appliedSnapshotId: candidate!.snapshotId, appliedHoldingId: candidate!.holdingId,
       rowFingerprint: row.fingerprint, sourceFileHash: source.fileHash,

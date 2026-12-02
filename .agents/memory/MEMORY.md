@@ -149,3 +149,4 @@
 - [Alternatives production types](alternatives-production-type-constraint.md) — live cash-flow constraints can lag development even when the managed publish diff reports no changes.
 - [Alternatives fund statement](alternatives-fund-statement.md) — follow the 19-column workbook; separate capital from cost and cash receipts from realized gains.
 - [Annual report evidence](annual-report-evidence.md) — Indian/global scope; search failures are not missing reports, and chunk omissions cannot establish whole-report absence.
+- [SIP evidence policy](sip-evidence-policy.md) — schedules are expectations, not purchases; actual allotments and explicit review own posting and reconciliation.

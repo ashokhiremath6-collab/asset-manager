@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 type Instalment = {
   month: string; dueDate: string; amount: number;
   status: "UPCOMING" | "AWAITING" | "OVERDUE" | "CONFIRMED" | "REVIEW";
-  reason?: string; transactions: { id: string; date: string; amount: number; units: number }[];
+  reason?: string; transactions: { id: string; fingerprint: string; date: string; amount: number; units: number }[];
 };
 type SipSchedule = {
   id: string; entityId: string; ownerName: string; schemeName: string; isin: string | null;
@@ -29,9 +29,10 @@ type FormValues = {
 };
 const blankForm = (): FormValues => ({
   entityId: "", schemeName: "", isin: "", folio: "", plan: "DIRECT", option: "GROWTH",
-  amount: "", dayOfMonth: "5", startDate: new Date().toISOString().slice(0, 10), endDate: "", graceDays: "5",
+  amount: "", dayOfMonth: "", startDate: "", endDate: "", graceDays: "5",
 });
 const money = (amount: number) => `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const preciseMoney = (amount: number) => `₹${Number(amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const statusCopy: Record<Instalment["status"], string> = {
   UPCOMING: "Upcoming", AWAITING: "Awaiting purchase", OVERDUE: "Past due",
   CONFIRMED: "Purchase recorded", REVIEW: "Needs review",
@@ -75,6 +76,9 @@ export function SipSchedules({
   const [selectedYear, setSelectedYear] = useState(String(new Date().getFullYear()));
   const [selectedMonth, setSelectedMonth] = useState("all");
   const [error, setError] = useState("");
+  const [reviewSelections, setReviewSelections] = useState<Record<string, string>>({});
+  const [reviewConfirmations, setReviewConfirmations] = useState<Record<string, boolean>>({});
+  const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({});
   const { data, isLoading, isError, error: loadError, refetch, isFetching } = useQuery<ScheduleResponse>({
     queryKey: ["sip-schedules"],
     queryFn: () => requestJson("/api/sip-schedules"),
@@ -105,6 +109,25 @@ export function SipSchedules({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["sip-schedules"] }),
     onError: (e: Error) => setError(e.message),
   });
+  const reviewMutation = useMutation({
+    mutationFn: ({ schedule, instalment, transaction }: {
+      schedule: SipSchedule; instalment: Instalment; transaction: Instalment["transactions"][number];
+    }) => requestJson(`/api/sip-schedules/${encodeURIComponent(schedule.id)}/matches`, {
+      method: "POST",
+      body: JSON.stringify({
+        version: schedule.version, month: instalment.month, tradeId: transaction.id,
+        fingerprint: transaction.fingerprint, verified: true,
+      }),
+    }),
+    retry: false,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["sip-schedules"] });
+    },
+    onError: (e: Error, variables) => {
+      const key = `${variables.schedule.id}:${variables.instalment.month}`;
+      setReviewErrors(current => ({ ...current, [key]: e.message }));
+    },
+  });
   const schedules = data?.schedules || [];
   const years = useMemo(() => {
     const values = new Set([String(new Date().getFullYear())]);
@@ -129,11 +152,14 @@ export function SipSchedules({
   const patchForm = (key: keyof FormValues, value: string) => setForm(current => ({ ...current, [key]: value }));
   const submit = (event: FormEvent) => {
     event.preventDefault(); setError("");
-    if (!form.entityId || !form.schemeName.trim() || !form.folio.trim() || Number(form.amount) <= 0) {
-      setError("Choose an owner and enter the exact scheme, folio and a positive amount."); return;
+    if (!form.entityId || !form.schemeName.trim() || !form.folio.trim() || Number(form.amount) <= 0
+      || !form.dayOfMonth || !Number.isInteger(Number(form.dayOfMonth)) || Number(form.dayOfMonth) < 1
+      || Number(form.dayOfMonth) > 31 || !form.startDate) {
+      setError("Choose an owner and enter the exact scheme, folio, positive amount, scheduled day and first tracked date."); return;
     }
     saveMutation.mutate();
   };
+  const reviewKey = (schedule: SipSchedule, instalment: Instalment) => `${schedule.id}:${instalment.month}`;
 
   if (!open) return null;
   return <>
@@ -237,7 +263,66 @@ export function SipSchedules({
                       {row.status === "CONFIRMED" ? <div className="mt-3 border-t pt-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs"><span className="font-medium text-emerald-800">Recorded purchases · {money(transactionTotal)}</span><span className="text-muted-foreground">{row.transactions.length} transaction{row.transactions.length === 1 ? "" : "s"}</span></div>
                         <div className="mt-2 space-y-1.5">{row.transactions.map(tx => <div key={tx.id} className="grid grid-cols-[1fr_auto_auto] gap-3 text-xs text-muted-foreground"><span>{tx.date}</span><span>{tx.units.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units</span><span className="font-mono text-foreground">{money(tx.amount)}</span></div>)}</div>
-                      </div> : <div className="mt-3 flex items-center justify-between border-t pt-2.5 text-xs"><span className="text-muted-foreground">Recorded purchases</span><span className="font-medium text-muted-foreground">None matched</span></div>}
+                      </div> : <div className="mt-3 border-t pt-2.5">
+                        {row.status === "REVIEW" && row.transactions?.length > 0 && data?.canEdit ? (() => {
+                          const key = reviewKey(schedule, row);
+                          const selectedId = reviewSelections[key] || (row.transactions.length === 1 ? row.transactions[0].id : "");
+                          const selectedTransaction = row.transactions.find(transaction => transaction.id === selectedId);
+                          const confirmedForKey = !!reviewConfirmations[key];
+                          return <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-orange-900">Recorded purchase needs your review</span>
+                              <span className="text-muted-foreground">{row.transactions.length} recorded candidate{row.transactions.length === 1 ? "" : "s"}</span>
+                            </div>
+                            {row.transactions.length > 1 && <label className="block space-y-1 text-xs">
+                              <span className="font-medium">Choose the exact purchase that satisfies this instalment</span>
+                              <Select value={selectedId} onValueChange={value => {
+                                setReviewSelections(current => ({ ...current, [key]: value }));
+                                setReviewConfirmations(current => ({ ...current, [key]: false }));
+                                setReviewErrors(current => ({ ...current, [key]: "" }));
+                              }}>
+                                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select a recorded purchase" /></SelectTrigger>
+                                <SelectContent>{row.transactions.map(transaction => <SelectItem key={transaction.id} value={transaction.id}>
+                                  {transaction.date} · {preciseMoney(transaction.amount)} · {transaction.units.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units
+                                </SelectItem>)}</SelectContent>
+                              </Select>
+                            </label>}
+                            {selectedTransaction && <div className="rounded-md border border-orange-200/80 bg-orange-50/50 p-3">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Expected vs selected recorded purchase</p>
+                              <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                                <div><span className="text-muted-foreground">Expected amount</span><p className="font-mono font-semibold tabular-nums">{preciseMoney(row.amount)}</p></div>
+                                <div><span className="text-muted-foreground">Actual recorded amount</span><p className="font-mono font-semibold tabular-nums">{preciseMoney(selectedTransaction.amount)}</p></div>
+                                <div><span className="text-muted-foreground">Actual purchase date</span><p className="font-medium">{selectedTransaction.date}</p></div>
+                                <div><span className="text-muted-foreground">Actual units</span><p className="font-medium tabular-nums">{selectedTransaction.units.toLocaleString("en-IN", { maximumFractionDigits: 4 })}</p></div>
+                              </div>
+                              <p className="mt-2 break-words text-xs text-muted-foreground">
+                                Exact ledger values before display rounding: expected {schedule.amount}; recorded {selectedTransaction.amount}; units {selectedTransaction.units}. Confirming this match does not change these values.
+                              </p>
+                            </div>}
+                            <label className="flex items-start gap-2 text-xs leading-relaxed">
+                              <input type="checkbox" className="mt-0.5" checked={confirmedForKey}
+                                disabled={reviewMutation.isPending || !selectedTransaction}
+                                onChange={event => {
+                                  setReviewConfirmations(current => ({ ...current, [key]: event.target.checked }));
+                                  setReviewErrors(current => ({ ...current, [key]: "" }));
+                                }} />
+                              <span>I confirm this existing recorded purchase is the purchase that satisfies the instalment above. This only confirms the match; it will not add a holding, transaction or cash flow.</span>
+                            </label>
+                            {reviewErrors[key] && <p role="alert" className="rounded border border-destructive/30 bg-destructive/[0.04] p-2 text-xs text-destructive">{reviewErrors[key]}</p>}
+                            <Button size="sm" variant="outline" disabled={!selectedTransaction || !confirmedForKey || reviewMutation.isPending}
+                              onClick={() => {
+                                if (!selectedTransaction || !confirmedForKey || reviewMutation.isPending) return;
+                                setReviewErrors(current => ({ ...current, [key]: "" }));
+                                reviewMutation.mutate({ schedule, instalment: row, transaction: selectedTransaction });
+                              }}>
+                              {reviewMutation.isPending ? "Confirming match…" : "Confirm existing purchase"}
+                            </Button>
+                          </div>;
+                        })() : row.status === "REVIEW" && !row.transactions?.length ? <div className="space-y-2 text-xs">
+                          <p className="font-medium text-orange-900">No recorded purchase is available to verify this instalment.</p>
+                          <p className="leading-relaxed text-muted-foreground">The purchase identity is unproven. Use the exact ISIN and plan when recording history, or correct the existing import, then review again. There is no way to bypass this check here.</p>
+                        </div> : <div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">Recorded purchases</span><span className="font-medium text-muted-foreground">None matched</span></div>}
+                      </div>}
                     </div>;
                   })}
                 </div>
@@ -268,8 +353,8 @@ export function SipSchedules({
             <div className="space-y-1.5"><Label htmlFor="sip-plan">Plan</Label><Select value={form.plan} onValueChange={value => patchForm("plan", value as FormValues["plan"])}><SelectTrigger id="sip-plan"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="DIRECT">Direct</SelectItem><SelectItem value="REGULAR">Regular</SelectItem></SelectContent></Select></div>
             <div className="space-y-1.5"><Label htmlFor="sip-option">Option</Label><Select value={form.option} onValueChange={value => patchForm("option", value as FormValues["option"])}><SelectTrigger id="sip-option"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="GROWTH">Growth</SelectItem><SelectItem value="IDCW">IDCW</SelectItem></SelectContent></Select></div>
             <div className="space-y-1.5"><Label htmlFor="sip-amount">Expected amount (₹)</Label><Input id="sip-amount" type="number" min="1" step="any" value={form.amount} onChange={e => patchForm("amount", e.target.value)} required /></div>
-            <div className="space-y-1.5"><Label htmlFor="sip-day">Scheduled day (1–31)</Label><Input id="sip-day" type="number" min="1" max="31" value={form.dayOfMonth} onChange={e => patchForm("dayOfMonth", e.target.value)} required /></div>
-            <div className="space-y-1.5"><Label htmlFor="sip-start">Start date</Label><Input id="sip-start" type="date" value={form.startDate} onChange={e => patchForm("startDate", e.target.value)} required /></div>
+             <div className="space-y-1.5"><Label htmlFor="sip-day">Scheduled day (1–31)</Label><Input id="sip-day" type="number" min="1" max="31" value={form.dayOfMonth} onChange={e => patchForm("dayOfMonth", e.target.value)} required /></div>
+             <div className="space-y-1.5"><Label htmlFor="sip-start">First tracked date</Label><Input id="sip-start" type="date" value={form.startDate} onChange={e => patchForm("startDate", e.target.value)} required /><p className="text-xs leading-relaxed text-muted-foreground">Choose the date from which missing instalments should be shown.</p></div>
             <div className="space-y-1.5"><Label htmlFor="sip-end">End date <span className="font-normal text-muted-foreground">optional</span></Label><Input id="sip-end" type="date" value={form.endDate} onChange={e => patchForm("endDate", e.target.value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="sip-grace">Grace days</Label><Input id="sip-grace" type="number" min="0" max="60" value={form.graceDays} onChange={e => patchForm("graceDays", e.target.value)} required /></div>
           </div>

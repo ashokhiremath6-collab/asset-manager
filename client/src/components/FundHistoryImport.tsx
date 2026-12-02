@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 type Candidate = {
   holdingId: string; name: string; owner: string; entityId: string | null; folio: string | null;
-  isin: string | null; units: number | null; portfolioName: string; snapshotDate: string | null;
+  isin: string | null; units: number | null; portfolioName: string; snapshotDate: string | null; purchaseValue?: number | null;
 };
 type Row = {
   sheet: string; row: number; date: string; action: string; units: number;
@@ -18,7 +18,7 @@ type Review = {
   linkCandidates?: (Candidate & { id: string; receipt: string; portfolioId: string;
     accountId: string | null; quantity: number | null })[];
   rows: Row[]; expectedUnits?: number; balanced?: boolean; earlierTransactions?: number; extraTransactions?: number;
-  applyCount?: number; projectedUnits?: number | null; receipt?: string; coverageNote?: string | null;
+  applyCount?: number; projectedUnits?: number | null; projectedCost?: number | null; receipt?: string; coverageNote?: string | null;
   gapUnits?: number | null; opening?: { id?: string; date: string; units: number; reference: string } | null;
   openingRecords?: { id: string; date: string; units: number; reference: string }[];
 };
@@ -87,6 +87,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["sip-schedules"] }),
       ]);
       toast({ title: "Fund history imported",
         description: `${result.saved} new transactions recorded (${result.applied} later transactions applied to units); ${result.matched} already saved and not duplicated.` });
@@ -211,6 +212,11 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
           {!!review.applyCount && <p className="font-medium">
             {review.applyCount} post-{review.candidate.snapshotDate} transaction lines will update this holding to approximately
             {" "}{review.projectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units. Earlier entries will not change it.
+          </p>}
+          {!!review.applyCount && <p className="text-xs">
+            Units: {review.candidate.units?.toLocaleString("en-IN", { maximumFractionDigits: 4 })} → {review.projectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })}.
+            {" "}Purchase cost: {review.candidate.purchaseValue == null ? "Unavailable" : `₹${review.candidate.purchaseValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`} → {review.projectedCost == null ? "Unavailable" : `₹${review.projectedCost.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}.
+            {" "}Original statement evidence is retained; these transactions do not establish a newer valuation date.
           </p>}
           {!review.balanced && <p className="text-destructive">
             {review.openingRecords?.length && !review.opening
