@@ -148,6 +148,7 @@ import { invitRecords } from "@shared/schema";
 import { activeInvitRows } from "@shared/invit";
 import { registerPrivateEquityAccounting } from "./private-equity-accounting";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
+import { registerSipScheduleRoutes } from "./sip-schedule-routes";
 import { parseRedemptions } from "./fund-redemption-import";
 import {
   bankParseSessionBelongsTo,
@@ -2861,6 +2862,7 @@ function registerBankCashRoutes(app: Express) {
   registerInvitRoutes(app);
   registerPrivateEquityAccounting(app);
   registerFundRedemptionRoutes(app);
+  registerSipScheduleRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;

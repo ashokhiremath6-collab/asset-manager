@@ -89,7 +89,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
       ]);
       toast({ title: "Fund history imported",
-        description: `${result.saved} new transactions recorded (${result.applied} later redemptions applied to units); ${result.matched} already saved and not duplicated.` });
+        description: `${result.saved} new transactions recorded (${result.applied} later transactions applied to units); ${result.matched} already saved and not duplicated.` });
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "The import failed. Nothing was saved.");
@@ -136,7 +136,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         <DialogDescription>
           Import one scheme from an Excel .xlsx sheet with Scheme Name, Transaction Description, Date, NAV, Units and Amount columns.
           Earlier manual transactions on the selected holding stay in its history. Match saved entries without duplicates. Transactions covered by the holdings statement become history only;
-          later redemptions change units only when the statement balance proves they have not yet been applied.
+          Later purchases and redemptions change units only when the statement balance proves they have not yet been applied.
           The source fund for switch-ins is not changed or linked automatically.
         </DialogDescription>
       </DialogHeader>
@@ -209,7 +209,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
             {" · "}Current holding: {review.candidate.units?.toLocaleString("en-IN", { maximumFractionDigits: 4 }) ?? "unknown"}</p>
           {review.gapUnits != null && <p>Difference to current holding: {review.gapUnits.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units</p>}
           {!!review.applyCount && <p className="font-medium">
-            {review.applyCount} post-{review.candidate.snapshotDate} redemption lines will reduce this holding to approximately
+            {review.applyCount} post-{review.candidate.snapshotDate} transaction lines will update this holding to approximately
             {" "}{review.projectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units. Earlier entries will not change it.
           </p>}
           {!review.balanced && <p className="text-destructive">

@@ -176,6 +176,37 @@ export const insertSnapshotSchema = createInsertSchema(snapshots).omit({ id: tru
 export type Snapshot = typeof snapshots.$inferSelect;
 export type InsertSnapshot = z.infer<typeof insertSnapshotSchema>;
 
+// SIP mandates describe expectations only. All financial entries remain in
+// the existing reviewed trade ledger; no generated instalment changes wealth.
+export const sipSchedules = pgTable("sip_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  schemeName: text("scheme_name").notNull(),
+  isin: text("isin"),
+  folio: text("folio").notNull(),
+  plan: text("plan").notNull(),
+  option: text("option").notNull(),
+  amount: doublePrecision("amount").notNull(),
+  dayOfMonth: integer("day_of_month").notNull(),
+  startDate: text("start_date").notNull(),
+  endDate: text("end_date"),
+  graceDays: integer("grace_days").notNull().default(7),
+  status: text("status").notNull().default("ACTIVE"),
+  pausedOn: text("paused_on"),
+  version: integer("version").notNull().default(1),
+  audit: jsonb("audit").notNull().default(sql`'[]'::jsonb`),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, t => [
+  index("sip_schedules_tenant_idx").on(t.tenantId, t.entityId),
+  pgPolicy("sip_schedules_tenant", {
+    for: "all", to: "public",
+    using: sql`${t.tenantId} = current_app_tenant_id()`,
+    withCheck: sql`${t.tenantId} = current_app_tenant_id()`,
+  }),
+]).enableRLS();
+
 // ─── Equity Holdings Snapshot ───────────────────────────
 // Global, provider-neutral identity for securities. Imported identifiers remain
 // on holding rows; this nullable relationship is an additive resolution layer.

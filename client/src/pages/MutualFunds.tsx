@@ -37,6 +37,7 @@ import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "@shared/mf-p
 import { isEquityEtfHolding } from "@shared/equity-etf";
 import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 import { FundXirrCoverage } from "@/components/FundXirrCoverage";
+import { SipSchedules } from "@/components/SipSchedules";
 
 export function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -317,6 +318,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
   const [holdingsDate, setHoldingsDate] = useState("");
   const [casImportOpen, setCasImportOpen] = useState(false);
+  const [sipSchedulesOpen, setSipSchedulesOpen] = useState(false);
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
     queryKey: ["/api/family-groups"],
@@ -677,6 +679,12 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       </>}
       <FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} />
       <FundHistoryImport file={historyFile} onClose={() => setHistoryFile(null)} />
+      {!equityEtfs && <SipSchedules
+        open={sipSchedulesOpen}
+        onOpenChange={setSipSchedulesOpen}
+        onImportCas={() => setCasImportOpen(true)}
+        onImportHistory={() => historyInputRef.current?.click()}
+      />}
       {historyReplacementFile && (
         <FundHistoryReplacement
           key={`${historyReplacementFile.name}:${historyReplacementFile.size}:${historyReplacementFile.lastModified}`}
@@ -687,7 +695,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       <FundHistoryLink open={historyLinkOpen} onClose={() => setHistoryLinkOpen(false)} />
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><CasStatementVault compact /><AssetEntryMenu><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "Import CAS statement"}</Button><input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button><input ref={historyInputRef} type="file" accept=".xlsx,.txt" className="hidden" onChange={e => { setHistoryFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => historyInputRef.current?.click()}>Import transaction history</Button>{!equityEtfs && <><input ref={historyReplacementInputRef} type="file" accept=".xlsx" className="hidden" onChange={e => { setHistoryReplacementFile(e.target.files?.[0] || null); e.target.value = ""; }} data-testid="input-kotak-flexi-history-replacement" /><Button variant="outline" onClick={() => historyReplacementInputRef.current?.click()} data-testid="button-replace-kotak-flexi-history">Replace Kotak Flexi Cap history (through Aug 2026)</Button><Button variant="outline" onClick={() => setHistoryLinkOpen(true)}>Link earlier manual history</Button></>}</AssetEntryMenu></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><CasStatementVault compact /><AssetEntryMenu><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "Import CAS statement"}</Button><input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button><input ref={historyInputRef} type="file" accept=".xlsx,.txt" className="hidden" onChange={e => { setHistoryFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => historyInputRef.current?.click()}>Import transaction history</Button>{!equityEtfs && <><Button variant="outline" onClick={() => setSipSchedulesOpen(open => !open)} aria-expanded={sipSchedulesOpen} data-testid="button-open-sip-schedules">SIP schedules</Button><input ref={historyReplacementInputRef} type="file" accept=".xlsx" className="hidden" onChange={e => { setHistoryReplacementFile(e.target.files?.[0] || null); e.target.value = ""; }} data-testid="input-kotak-flexi-history-replacement" /><Button variant="outline" onClick={() => historyReplacementInputRef.current?.click()} data-testid="button-replace-kotak-flexi-history">Replace Kotak Flexi Cap history (through Aug 2026)</Button><Button variant="outline" onClick={() => setHistoryLinkOpen(true)}>Link earlier manual history</Button></>}</AssetEntryMenu></div></div>
           <p className="text-muted-foreground text-sm mt-1">{equityEtfs ? "Exchange-traded equity funds, separate from individual stocks and conventional mutual funds." : "Track your fund investments. Recognized equity ETFs are shown separately."}</p>
           <Link href={equityEtfs ? "/mutual-funds" : "/equity-etfs"} className="text-sm text-primary underline underline-offset-4">
             {equityEtfs ? "View Equity Mutual Funds" : "View Equity ETFs"}

@@ -486,8 +486,8 @@ export function reconcileFundHistory(rows: FundHistoryRow[], transactions: (type
   });
 }
 
-/** A complete file can be attached without a balance write, or bridged from
- * an authoritative dated holding by applying only still-missing later sells. */
+/** Attach already included history, or apply missing later transactions only
+ * when the file and earlier ledger prove the authoritative statement balance. */
 export function planFundHistoryBalance(
   rows: ReturnType<typeof reconcileFundHistory>,
   relevant: (typeof tradeTransactions.$inferSelect)[],
@@ -524,17 +524,21 @@ export function planFundHistoryBalance(
     .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), opening?.units || earlierUnits) : null;
   const atStatementBalance = cutoff != null && candidate.units != null &&
     Math.abs(candidate.units - (statementBalance! + matchedAfter)) <= tolerance;
-  const applyRows = !opening && !atFullBalance && atStatementBalance
+  const openingCoversStatement = !opening || (!!cutoff && opening.date <= cutoff);
+  const applyRows = openingCoversStatement && !atFullBalance && atStatementBalance
     ? rows.filter(r => r.status === "NEW" && r.date > cutoff) : [];
-  const canApply = applyRows.every(r => r.action === "SELL") &&
-    !!candidate.sourceName && !/^manual entry$/i.test(candidate.sourceName.trim()) &&
-    applyRows.reduce((sum, r) => sum + r.units, 0) <= (candidate.units || 0) + tolerance;
-  const balanced = extraTransactions === 0 && (atFullBalance || (!opening && atStatementBalance && !unappliedMatchedAfter && canApply &&
-    rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL")));
+  let projected = candidate.units || 0;
+  const canApply = applyRows.every(row => {
+    if (row.action !== "BUY" && row.action !== "SELL") return false;
+    projected += row.action === "SELL" ? -row.units : row.units;
+    return projected >= -tolerance;
+  }) && !!candidate.sourceName && !/^manual entry$/i.test(candidate.sourceName.trim());
+  const balanced = extraTransactions === 0 && (atFullBalance || (openingCoversStatement &&
+    atStatementBalance && !unappliedMatchedAfter && canApply &&
+    rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL" || r.action === "BUY")));
   return { expectedUnits, gapUnits: candidate.units == null ? null : candidate.units - expectedUnits,
     earlierTransactions: earlier.length, extraTransactions, balanced, applyRows,
-    projectedUnits: candidate.units == null ? null : candidate.units -
-      applyRows.reduce((sum, row) => sum + row.units, 0) };
+    projectedUnits: candidate.units == null ? null : projected };
 }
 
 export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
@@ -655,7 +659,14 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
     let units = candidate!.units!;
     let cost = candidate!.purchaseValue;
     let value = candidate!.currentValue;
+    const markPerUnit = units > 0 && value != null ? value / units : null;
     for (const row of appliedRows) {
+      if (row.action === "BUY") {
+        units += row.units;
+        cost = cost == null ? null : cost + row.amount;
+        value = markPerUnit == null ? null : units * markPerUnit;
+        continue;
+      }
       if (row.action !== "SELL" || units < row.units)
         throw new Error("A post-statement transaction cannot be safely applied to the holding.");
       const ratio = (units - row.units) / units;
@@ -665,6 +676,7 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
     }
     const after = {
       quantity: units, purchaseValue: cost, currentValue: value,
+      avgCost: units > 0 && cost != null ? cost / units : null,
       gainValue: cost == null || value == null ? null : value - cost,
       gainPct: cost && value != null ? (value - cost) / cost * 100 : null,
       irr: null,
@@ -675,7 +687,7 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
       beforeValues: { quantity: candidate!.units, purchaseValue: candidate!.purchaseValue,
         currentValue: candidate!.currentValue },
       afterValues: after,
-      reason: "Applied reviewed post-statement redemptions from a mutual-fund transaction history file.",
+      reason: "Applied reviewed post-statement purchases and redemptions from a mutual-fund transaction history file.",
     });
   }
   let saved = 0;
@@ -692,9 +704,9 @@ export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, sourc
       tradeDate: row.date, quantity: row.units, price: row.nav, amount: row.amount,
       currency: "INR", entryMode: apply ? "APPLIED" : "HISTORY_ONLY",
       signedCashAmount: row.action === "SELL" ? row.amount : null,
-      avgCostAtSale: apply && candidate!.purchaseValue != null && candidate!.units
+      avgCostAtSale: apply && row.action === "SELL" && candidate!.purchaseValue != null && candidate!.units
         ? candidate!.purchaseValue / candidate!.units : null,
-      realizedGain: apply && candidate!.purchaseValue != null && candidate!.units
+      realizedGain: apply && row.action === "SELL" && candidate!.purchaseValue != null && candidate!.units
         ? row.amount - row.units * candidate!.purchaseValue / candidate!.units : null,
       switchLinkState: row.action === "SWITCH_IN" ? "UNLINKED" : "NOT_APPLICABLE",
       appliedSnapshotId: candidate!.snapshotId, appliedHoldingId: candidate!.holdingId,

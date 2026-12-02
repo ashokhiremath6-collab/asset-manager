@@ -521,7 +521,7 @@ async function apply() {
 
     // Tenant-owned broker accounts/transfers use their schema-declared policy
     // as well as FORCE, so a connection that owns the tables cannot bypass it.
-    for (const table of ["broker_cash_accounts", "broker_cash_transfers"]) {
+    for (const table of ["broker_cash_accounts", "broker_cash_transfers", "sip_schedules"]) {
       await client.query(`DROP POLICY IF EXISTS ${table}_tenant ON ${table}`);
       await client.query(`CREATE POLICY ${table}_tenant ON ${table} FOR ALL
         USING (tenant_id = current_app_tenant_id())
