@@ -28,6 +28,7 @@ import { PmsDiscrepancyResolution } from "@/components/PmsDiscrepancyResolution"
 import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 import ImportDraftWorkspace from "@/components/ImportDraftWorkspace";
 import { DocumentHistoryDisclosure } from "@/components/DocumentHistoryDisclosure";
+import { normalizePmsCashFlowType } from "@shared/pms-cash-flow-types";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -225,15 +226,13 @@ const FY_OPTIONS = [
 ];
 
 const FLOW_TYPES = [
-  { value: "INVESTMENT", label: "Inflow — investment into PMS", shortLabel: "Investment", color: "text-blue-500", sign: "−", help: "Money added to the PMS. This is a negative investor cash flow for XIRR." },
+  { value: "INVESTMENT", label: "Inflow — investment into PMS (contribution)", shortLabel: "Investment", color: "text-blue-500", sign: "−", help: "Money contributed to the PMS. Investment and contribution mean the same thing here. This is a negative investor cash flow for XIRR." },
   { value: "WITHDRAWAL", label: "Outflow — withdrawal from PMS", shortLabel: "Withdrawal", color: "text-emerald-600", sign: "+", help: "Capital returned from the PMS. This is a positive investor cash flow for XIRR." },
   { value: "DISTRIBUTION", label: "Distribution received", shortLabel: "Distribution", color: "text-emerald-600", sign: "+", help: "A distribution received without closing the remaining PMS value." },
   { value: "DIVIDEND", label: "Dividend received", shortLabel: "Dividend", color: "text-emerald-600", sign: "+", help: "Dividend cash received from the PMS." },
   { value: "INTEREST", label: "Interest received", shortLabel: "Interest", color: "text-emerald-600", sign: "+", help: "Interest cash received from the PMS." },
   { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment", shortLabel: "Principal repayment", color: "text-emerald-600", sign: "+", help: "Principal returned while the PMS remains open." },
   { value: "TAX_PAYMENT", label: "Tax payment", shortLabel: "Tax payment", color: "text-red-500", sign: "−", help: "Included only in the after-tax XIRR." },
-  { value: "CONTRIBUTION", label: "Contribution", shortLabel: "Contribution", color: "text-blue-500", sign: "−", help: "An older imported investment entry." },
-  { value: "CAPITAL_DISTRIBUTION", label: "Capital distribution", shortLabel: "Capital distribution", color: "text-emerald-600", sign: "+", help: "An older imported capital-return entry." },
 ];
 
 export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, assetLabel = "PMS" }: { portfolioId: string; currency: string; fundName: string; ownerName?: string | null; assetLabel?: string }) {
@@ -284,7 +283,7 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
     setEditForm({
       date: flow.date || "",
       amount: flow.amount != null ? String(flow.amount) : "",
-      type: flow.type || "INVESTMENT",
+      type: normalizePmsCashFlowType(flow.type || "INVESTMENT"),
       financialYear: flow.financialYear || "",
       description: flow.description || "",
     });
@@ -305,7 +304,7 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
     return `${(v * 100).toFixed(2)}%`;
   };
 
-  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === t) || {
+  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === normalizePmsCashFlowType(t)) || {
     value: t,
     label: t,
     shortLabel: t,

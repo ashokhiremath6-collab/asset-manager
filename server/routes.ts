@@ -13,6 +13,7 @@ import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook
 import { aifRecords, aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
+import { PMS_CASH_FLOW_TYPES, pmsCashFlowEditTypeSchema } from "@shared/pms-cash-flow-types";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
 import { CasImportSelectionError, selectCasImportRows } from "./cas-import-selection";
 import { reviewPmsContinuity } from "./pms-continuity-review";
@@ -20827,10 +20828,7 @@ RULES:
   });
 
   // ─── PMS Cash Flows & Independent XIRR ─────────────────
-  const CASH_FLOW_TYPES = [
-    "INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION",
-    "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT",
-  ] as const;
+  const CASH_FLOW_TYPES = PMS_CASH_FLOW_TYPES;
   const CASH_FLOW_PORTFOLIO_TYPES = new Set(["PMS", "ALTERNATIVES"]);
   // Keep the batch envelope deliberately narrow. Individual values are validated
   // by the same builder used by the legacy single-entry endpoint below.
@@ -21033,8 +21031,9 @@ RULES:
       body.date = normalizedDate;
     }
     if ("type" in body) {
-      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"];
-      if (!validTypes.includes(body.type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
+      const parsedType = pmsCashFlowEditTypeSchema.safeParse(body.type);
+      if (!parsedType.success) return res.status(400).json({ message: `type must be one of: ${CASH_FLOW_TYPES.join(", ")}` });
+      body.type = parsedType.data;
     }
     try {
       const updated = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
