@@ -3,11 +3,11 @@ name: Stock subcategory identity
 description: Rules for keeping portfolio-level stock subcategory allocations stable across imports and manual trades.
 ---
 
-Triveni Power Transmission's demerger shares belong to Stocks India 2.
+Triveni Power Transmission belongs to Stocks India 2, not Algorithm.
 
-**Why:** The user explicitly confirmed this classification on 2026-10-13; a new security identity should not cause these received shares to disappear from the strategy view.
+**Why:** The user explicitly confirmed the demerger classification on 2026-10-13 and reiterated on 2026-12-03 that Triveni Power Transmission is part of Stocks 2, not Algorithm.
 
-**How to apply:** Respect explicit owner allocations. Any default must use the reviewed receiving identity and the same owner's fully allocated original holding, never a company-name match or another owner's category.
+**How to apply:** Correct the reviewed security's owner-specific category allocation rather than changing trades, quantities or demerger cost. Do not treat a saved Algorithm assignment as the user's intended classification. Any default must use the reviewed receiving identity and the same owner's fully allocated original holding, never a company-name match or another owner's category.
 Stock subcategory assignments must be portfolio-scoped and keyed by exact security identity, never by a snapshot holding ID or company-name similarity. Prefer the curated security ID, then exact ISIN, then exact ticker. For DBS holdings, use the authoritative ISIN retained in statement evidence when the top-level holding column is empty.
 
 **Why:** Statement reimports create new snapshot holding rows, and names vary between custodians. Snapshot-row or fuzzy-name assignments would disappear or attach to the wrong stock.
