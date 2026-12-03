@@ -45,7 +45,7 @@ test("SIP API persists mandates, rejects duplicate/stale/foreign writes and keep
     return { status: response.status, body: await response.json() };
   };
   try {
-    const input = { entityId: owners[0].id, schemeName: "Example Regular Growth", isin: "INF000000001",
+    const input = { entityId: owners[0].id, beneficiaryName: "  Example Beneficiary  ", schemeName: "Example Regular Growth", isin: "INF000000001",
       folio: "TEST123", plan: "REGULAR", option: "GROWTH", amount: 2000,
       dayOfMonth: 5, startDate: "2026-10-01", endDate: null, graceDays: 7 };
     assert.equal((await request(null)).status, 401);
@@ -55,6 +55,8 @@ test("SIP API persists mandates, rejects duplicate/stale/foreign writes and keep
     const created = await request(0, "", "POST", input);
     assert.equal(created.status, 201);
     assert.equal(created.body.tenantId, tenants[0].id);
+    assert.equal(created.body.beneficiaryName, "Example Beneficiary");
+    assert.equal(created.body.entityId, owners[0].id);
     assert.equal((await request(0, "", "POST", input)).status, 400);
     const foreign = await request(2);
     assert.equal(foreign.status, 200);
@@ -70,6 +72,7 @@ test("SIP API persists mandates, rejects duplicate/stale/foreign writes and keep
     const listing = await request(1);
     assert.equal(listing.body.canEdit, false);
     assert.equal(listing.body.schedules.length, 1);
+    assert.equal(listing.body.schedules[0].beneficiaryName, "Example Beneficiary");
     assert.ok(listing.body.schedules[0].instalments.every((row: any) => row.transactions.length === 0));
     assert.equal((await request(0, `/${id}/matches`, "POST", {
       version: 2, month: "2026-10", tradeId: "not-a-recorded-trade", fingerprint: "forged", verified: true,
@@ -90,6 +93,20 @@ test("SIP API persists mandates, rejects duplicate/stale/foreign writes and keep
     assert.equal((await request(0, `/${id}/matches`, "POST", decision)).status, 200);
     const confirmed = await request(0);
     assert.equal(confirmed.body.schedules[0].instalments.find((row: any) => row.month === "2026-10").status, "CONFIRMED");
+    const changedBeneficiary = await request(0, `/${id}`, "PATCH", { version: 3, beneficiaryName: "  Updated Beneficiary  " });
+    assert.equal(changedBeneficiary.status, 200);
+    assert.equal(changedBeneficiary.body.beneficiaryName, "Updated Beneficiary");
+    assert.equal(changedBeneficiary.body.entityId, input.entityId);
+    assert.equal(changedBeneficiary.body.amount, input.amount);
+    assert.equal(changedBeneficiary.body.audit.at(-1).before.beneficiaryName, "Example Beneficiary");
+    assert.equal(changedBeneficiary.body.audit.at(-1).after.beneficiaryName, "Updated Beneficiary");
+    const afterBeneficiaryEdit = await request(0);
+    assert.equal(afterBeneficiaryEdit.body.schedules[0].beneficiaryName, "Updated Beneficiary");
+    assert.equal(afterBeneficiaryEdit.body.schedules[0].instalments.find((row: any) => row.month === "2026-10").status, "CONFIRMED");
+    const cleared = await request(0, `/${id}`, "PATCH", { version: 4, beneficiaryName: " " });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.beneficiaryName, null);
+    assert.equal((await request(0)).body.schedules[0].beneficiaryName, null);
     const retained = await db.select().from(s.tradeTransactions).where(eq(s.tradeTransactions.portfolioId, book.id));
     assert.equal(retained.length, 1);
     assert.equal(retained[0].quantity, 20, "review never reposts the purchase");

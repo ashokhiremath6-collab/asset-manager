@@ -16,6 +16,7 @@ type Instalment = {
 };
 type SipSchedule = {
   id: string; entityId: string; ownerName: string; schemeName: string; isin: string | null;
+  beneficiaryName?: string | null;
   folio: string; plan: "DIRECT" | "REGULAR"; option: "GROWTH" | "IDCW"; amount: number;
   dayOfMonth: number; startDate: string; endDate: string | null; graceDays: number;
   status: "ACTIVE" | "PAUSED"; version: number; instalments: Instalment[];
@@ -24,11 +25,13 @@ type Entity = { id: string; name: string };
 type ScheduleResponse = { canEdit: boolean; schedules: SipSchedule[]; entities: Entity[] };
 type FormValues = {
   entityId: string; schemeName: string; isin: string; folio: string;
+  beneficiaryName: string;
   plan: "DIRECT" | "REGULAR"; option: "GROWTH" | "IDCW";
   amount: string; dayOfMonth: string; startDate: string; endDate: string; graceDays: string;
 };
 const blankForm = (): FormValues => ({
   entityId: "", schemeName: "", isin: "", folio: "", plan: "DIRECT", option: "GROWTH",
+  beneficiaryName: "",
   amount: "", dayOfMonth: "", startDate: "", endDate: "", graceDays: "5",
 });
 const money = (amount: number) => `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -56,6 +59,7 @@ async function requestJson(url: string, init?: RequestInit) {
 function asPayload(form: FormValues) {
   return {
     entityId: form.entityId, schemeName: form.schemeName.trim(),
+    beneficiaryName: form.beneficiaryName.trim() || null,
     ...(form.isin.trim() ? { isin: form.isin.trim().toUpperCase() } : { isin: null }),
     folio: form.folio.trim(), plan: form.plan, option: form.option,
     amount: Number(form.amount), dayOfMonth: Number(form.dayOfMonth),
@@ -143,6 +147,7 @@ export function SipSchedules({
     setEditing(schedule);
     setForm({
       entityId: schedule.entityId, schemeName: schedule.schemeName, isin: schedule.isin || "",
+      beneficiaryName: schedule.beneficiaryName || "",
       folio: schedule.folio, plan: schedule.plan, option: schedule.option, amount: String(schedule.amount),
       dayOfMonth: String(schedule.dayOfMonth), startDate: schedule.startDate.slice(0, 10),
       endDate: schedule.endDate?.slice(0, 10) || "", graceDays: String(schedule.graceDays),
@@ -212,7 +217,8 @@ export function SipSchedules({
                     <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-sm leading-snug">{schedule.schemeName}</CardTitle>
                       <Badge variant={schedule.status === "ACTIVE" ? "default" : "secondary"}>{schedule.status === "ACTIVE" ? "Active" : "Paused"}</Badge>
                     </div>
-                    <p className="mt-1.5 truncate text-xs text-muted-foreground">{schedule.ownerName} · Folio {schedule.folio} · {schedule.plan} · {schedule.option}</p>
+                    <p className="mt-1.5 break-words text-xs text-muted-foreground">Owner: {schedule.ownerName} · Folio {schedule.folio} · {schedule.plan} · {schedule.option}</p>
+                    <p className="mt-1 break-words text-xs text-muted-foreground">Beneficiary: <span className="font-medium text-foreground">{schedule.beneficiaryName || "Not specified"}</span></p>
                   </button>
                   <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                     <span className="font-mono text-sm font-semibold tabular-nums">{money(schedule.amount)}<span className="ml-1 text-xs font-normal text-muted-foreground">/ month</span></span>
@@ -347,6 +353,11 @@ export function SipSchedules({
           </div>}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="sip-owner">Owner</Label><Select value={form.entityId} onValueChange={value => patchForm("entityId", value)} disabled={!data?.canEdit || saveMutation.isPending}><SelectTrigger id="sip-owner"><SelectValue placeholder="Choose the exact owner" /></SelectTrigger><SelectContent>{data?.entities.map(entity => <SelectItem value={entity.id} key={entity.id}>{entity.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="sip-beneficiary">Beneficiary name <span className="font-normal text-muted-foreground">optional</span></Label>
+              <Input id="sip-beneficiary" value={form.beneficiaryName} onChange={e => patchForm("beneficiaryName", e.target.value)} maxLength={200} placeholder="Name of the person benefiting from this SIP" aria-describedby="sip-beneficiary-help" />
+              <p id="sip-beneficiary-help" className="text-xs text-muted-foreground">For whose benefit the SIP is subscribed. This does not change the investing owner or transaction matching.</p>
+            </div>
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="sip-scheme">Scheme name</Label><Input id="sip-scheme" value={form.schemeName} onChange={e => patchForm("schemeName", e.target.value)} maxLength={240} required placeholder="Enter the statement's scheme name" /></div>
             <div className="space-y-1.5"><Label htmlFor="sip-isin">ISIN <span className="font-normal text-muted-foreground">optional</span></Label><Input id="sip-isin" value={form.isin} onChange={e => patchForm("isin", e.target.value.toUpperCase())} maxLength={20} placeholder="Exact statement ISIN" /></div>
             <div className="space-y-1.5"><Label htmlFor="sip-folio">Folio</Label><Input id="sip-folio" value={form.folio} onChange={e => patchForm("folio", e.target.value)} maxLength={120} required placeholder="Enter exact folio" /></div>

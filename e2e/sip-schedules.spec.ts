@@ -27,6 +27,7 @@ test("SIP form saves real mandate details and keeps a failed save available", as
   await dialog.getByLabel("Owner", { exact: true }).click();
   await page.getByRole("option", { name: "Example Owner" }).click();
   await dialog.getByLabel("Scheme name", { exact: true }).fill("Example Direct Growth");
+  await dialog.getByLabel(/Beneficiary name/).fill("Example Beneficiary");
   await dialog.getByLabel("Folio").fill("TEST123");
   await dialog.getByLabel("Expected amount (₹)").fill("2000");
   await dialog.getByLabel("Scheduled day (1–31)").fill("5");
@@ -35,8 +36,43 @@ test("SIP form saves real mandate details and keeps a failed save available", as
   await expect(dialog.getByText("Review the selected investor.")).toBeVisible();
   expect(saved.amount).toBe(2000);
   expect(saved.startDate).toBe("2026-10-01");
+  expect(saved.beneficiaryName).toBe("Example Beneficiary");
+  await expect(dialog.getByLabel(/Beneficiary name/)).toHaveValue("Example Beneficiary");
   await expect(dialog.getByLabel("Folio")).toHaveValue("TEST123");
 });
+
+for (const width of [1280, 390]) {
+  test(`beneficiary saves, displays separately from owner and can be cleared at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    let current = { ...schedule, beneficiaryName: null as string | null };
+    await page.route("**/api/sip-schedules", route => route.fulfill({
+      json: { canEdit: true, entities: [{ id: "owner", name: "Example Owner" }], schedules: [current] },
+    }));
+    await page.route("**/api/sip-schedules/schedule", async route => {
+      const payload = route.request().postDataJSON();
+      expect(payload.entityId).toBe("owner");
+      expect(payload.version).toBe(current.version);
+      current = { ...current, ...payload, version: current.version + 1 };
+      await route.fulfill({ json: current });
+    });
+    await page.goto("/sip-test.html");
+    await expect(page.getByText("Not specified", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByLabel(/Beneficiary name/).fill("Example Beneficiary");
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(page.getByText("Example Beneficiary", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Owner: Example Owner/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Example Beneficiary", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.getByLabel(/Beneficiary name/)).toHaveValue("Example Beneficiary");
+    await page.getByLabel(/Beneficiary name/).fill("");
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(page.getByText("Not specified", { exact: true })).toBeVisible();
+  });
+}
 test("a reviewed purchase needs explicit confirmation; viewers cannot mutate", async ({ page }) => {
   let reviews = 0;
   let viewer = false;

@@ -7,6 +7,7 @@ const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
 
 export const sipScheduleInput = z.object({
   entityId: z.string().min(1).max(100),
+  beneficiaryName: z.string().trim().max(200).nullable().optional(),
   schemeName: z.string().trim().min(3).max(300),
   isin: z.string().trim().toUpperCase().regex(/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/).nullable().optional(),
   folio: z.string().trim().min(1).max(80),
@@ -44,7 +45,9 @@ export const sipTradeFingerprint = (trade: SipTrade) => JSON.stringify([
   trade.action, trade.tradeDate, trade.amount, trade.quantity, trade.needsReview || false,
 ]);
 export const sipReviewKey = (schedule: Partial<Record<keyof SipScheduleInput, unknown>>) => JSON.stringify(
-  Object.keys(sipScheduleInput.shape).map(key => schedule[key as keyof SipScheduleInput] ?? null));
+  // Beneficiary is descriptive metadata, not financial identity. Preserve existing approvals.
+  Object.keys(sipScheduleInput.shape).filter(key => key !== "beneficiaryName")
+    .map(key => schedule[key as keyof SipScheduleInput] ?? null));
 export function sipPauseWindows(audit: unknown) {
   if (!Array.isArray(audit)) return [];
   return audit.flatMap(event => {

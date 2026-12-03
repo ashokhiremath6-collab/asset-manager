@@ -106,7 +106,8 @@ export function registerSipScheduleRoutes(app: Express) {
       const { tenantId, userId } = context;
       const saved = await withTenantDbContext(userId, tenantId, async tx => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sip-schedules:${tenantId}`}))`);
-        const values = { ...input, folio: normalizedFolio(input.folio), isin: input.isin || null,
+        const values = { ...input, beneficiaryName: input.beneficiaryName || null,
+          folio: normalizedFolio(input.folio), isin: input.isin || null,
           tenantId, status: "ACTIVE" };
         await validateOwnerAndOverlap(tx, tenantId, values);
         const [row] = await tx.insert(sipSchedules).values({
@@ -130,7 +131,9 @@ export function registerSipScheduleRoutes(app: Express) {
         if (patch.version !== existing.version)
           return { status: 409, body: { message: "The schedule changed. Refresh and review it before saving again." } };
         const { version: _, status, ...fields } = patch;
-        const next = { ...existing, ...fields, folio: normalizedFolio(fields.folio || existing.folio),
+        const next = { ...existing, ...fields,
+          beneficiaryName: fields.beneficiaryName === undefined ? existing.beneficiaryName : fields.beneficiaryName || null,
+          folio: normalizedFolio(fields.folio || existing.folio),
           status: status || existing.status, version: existing.version + 1, updatedAt: new Date(),
           pausedOn: status === "PAUSED" ? todayIst() : status === "ACTIVE" ? null : existing.pausedOn };
         const reviewed = sipScheduleInput.parse(Object.fromEntries(Object.keys(sipScheduleInput.shape)

@@ -182,6 +182,7 @@ export const sipSchedules = pgTable("sip_schedules", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   entityId: varchar("entity_id").notNull().references(() => entities.id),
+  beneficiaryName: text("beneficiary_name"),
   schemeName: text("scheme_name").notNull(),
   isin: text("isin"),
   folio: text("folio").notNull(),

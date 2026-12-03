@@ -49,6 +49,7 @@ test("explicit exact-purchase review handles rounding without changing economics
   assert.equal(projectSipInstalments(schedule, [{ ...printed, quantity: 21 }], "2026-03-10", accepted)
     .find(row => row.month === "2026-02")?.status, "REVIEW");
   assert.notEqual(sipReviewKey(schedule), sipReviewKey({ ...schedule, amount: 3000 }));
+  assert.equal(sipReviewKey(schedule), sipReviewKey({ ...schedule, beneficiaryName: "Example Beneficiary" }));
 });
 test("end and pause dates stop future expectations; future trades do not confirm", () => {
   assert.ok(projectSipInstalments({ ...schedule, endDate: "2026-02-28" }, [], "2026-05-01")
@@ -61,6 +62,8 @@ test("end and pause dates stop future expectations; future trades do not confirm
 test("invalid dates, values, client tenant ids and contradictory plans are rejected", () => {
   const { id: _, status: _s, ...valid } = schedule;
   assert.equal(sipScheduleInput.safeParse(valid).success, true);
+  assert.equal(sipScheduleInput.parse({ ...valid, beneficiaryName: "  Example Beneficiary  " }).beneficiaryName, "Example Beneficiary");
+  assert.equal(sipScheduleInput.safeParse({ ...valid, beneficiaryName: "x".repeat(201) }).success, false);
   for (const change of [{ startDate: "2026-02-30" }, { amount: 0 }, { dayOfMonth: 32 },
     { tenantId: "client-supplied" }, { isin: "wrong" }])
     assert.equal(sipScheduleInput.safeParse({ ...valid, ...change }).success, false);

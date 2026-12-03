@@ -14,3 +14,9 @@ Confirming that an existing recorded purchase satisfies a scheduled instalment c
 **Why:** Actual statement amounts can differ from expected mandate amounts. Approval of that relationship does not authorize a second purchase or a financial correction.
 
 **How to apply:** Bind that approval to the exact purchase, schedule identity and current figures. Changed evidence requires a fresh review; schedule-only edits must not rewrite investment history.
+
+An SIP's investing owner and beneficiary can be different people.
+
+**Why:** The user states that owners subscribe to SIPs for another person's benefit and requires the beneficiary's name to be entered and displayed separately.
+
+**How to apply:** Treat the beneficiary as descriptive information, not a replacement owner, ownership transfer or transaction-matching identity. Do not infer a beneficiary when none has been entered.
