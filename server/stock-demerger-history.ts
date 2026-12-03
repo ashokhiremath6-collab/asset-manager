@@ -22,7 +22,7 @@ const reject = (reason: string): never => { throw new Error(reason); };
 export function replayDemergerHistory(rows: DirectEquityLedgerRow[], date: string,
   allocationPercent = 0, receipt?: { date: string; quantity: number; cost: number },
   costBasis: DemergerCostBasis = "AVERAGE") {
-  const ordered = rows.filter(r => !r.reversalOfTransactionId && !r.positionLinkBlocked &&
+  const ordered = rows.filter(r => !r.reversalOfTransactionId && (!r.positionLinkBlocked || r.positionLinkHistorical) &&
     r.reconciliationStatus !== "MATCHED_EXISTING").sort((a, b) =>
     String(a.tradeDate).localeCompare(String(b.tradeDate)) || a.id.localeCompare(b.id));
   if (ordered.some(r => r.positionLinkSourceMissing || r.reconciliationLockExcluded))
@@ -202,10 +202,11 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
       }
       const ids = (s: CompleteHistorySecurity) => new Set(s.flows.flatMap(f => f.sourceTransactionIds));
       const sourceIds = ids(source), targetIds = ids(target);
-      const select = (id: string, flowIds: Set<string>) => rows.filter(r => r.linkedEventId !== eventId &&
-        r.appliedHoldingId === id && r.entityId === out.entityId && r.portfolioId === out.portfolioId &&
+      const select = (security: CompleteHistorySecurity, flowIds: Set<string>) => rows.filter(r => r.linkedEventId !== eventId &&
+        (!r.appliedHoldingId || security.corporateActionHoldingIds?.includes(r.appliedHoldingId)) &&
+        r.entityId === out.entityId && r.portfolioId === out.portfolioId &&
         (r.currency || "INR") === out.currency && flowIds.has(r.id));
-      const originRows = select(out.appliedHoldingId!, sourceIds), targetRows = select(received.appliedHoldingId!, targetIds);
+      const originRows = select(source, sourceIds), targetRows = select(target, targetIds);
       if (originRows.some(r => r.id.startsWith("saved-purchase:") || r.evidenceJson?.kind?.includes("ESTIMATED")))
         reject("Estimated purchase history cannot establish verified allocation-attributed XIRR.");
       const costBasis = reviewedDemergerCostBasis(out, received);

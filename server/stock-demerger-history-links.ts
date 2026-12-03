@@ -13,6 +13,47 @@ type Checkpoint = {
 const currency = (value?: string | null) => (value || "INR").toUpperCase();
 
 /**
+ * The reviewed Triveni demerger outlived its fully exited predecessor row.
+ * Recover only that predecessor's curated identity, never a financial entry.
+ */
+export function projectTriveniPredecessorIdentity(
+  current: InvestmentPosition[], sources: InvestmentPosition[], trades: LinkedTrade[],
+): InvestmentPosition[] {
+  const active = selectCurrentLedgerVersions(trades as Leg[]);
+  const normalized = (value?: string | null) => (value || "").trim().toUpperCase();
+  const sameScope = (a: InvestmentPosition | LinkedTrade, b: InvestmentPosition | LinkedTrade) =>
+    a.portfolioId === b.portfolioId && a.entityId === b.entityId && currency(a.currency) === currency(b.currency);
+  const names = new Set(["TRIVENI ENGINEERING & INDUSTRIES LTD.", "TRIVENI ENGINEERING AND INDUSTRIES"]);
+  const events = active.filter(row => row.action === "MERGER_OUT" && row.linkedEventId &&
+    !row.positionLinkBlocked && row.evidenceJson?.merger?.actionType === "DEMERGER" &&
+    row.evidenceJson.merger.newIsin === "INE2WKE01011");
+  return sources.map(source => {
+    if (source.isin || !names.has(normalized(source.companyName)) ||
+      normalized(source.ticker) && !["TRIVENI", "TRIVENI.NS"].includes(normalized(source.ticker))) return source;
+    const matches = events.filter(out => {
+      const root = sources.find(h => h.id === out.appliedHoldingId);
+      const input = out.evidenceJson.merger;
+      if (!root || !sameScope(source, out) || !sameScope(root, out) ||
+        normalized(root.companyName) !== normalized(source.companyName) ||
+        (root.isin && root.isin !== "INE256C01024") ||
+        !assetDateToIso((source as any).purchaseDate) ||
+        assetDateToIso((source as any).purchaseDate) !== assetDateToIso((root as any).purchaseDate) ||
+        Number((source as any).quantity) !== Number(input.oldQuantity)) return false;
+      const legs = active.filter(row => row.linkedEventId === out.linkedEventId);
+      return legs.length === 3 && legs.every(row => sameScope(row, out) &&
+        row.tenantId === out.tenantId && !row.positionLinkBlocked) &&
+        legs.some(row => row.action === "MERGER_IN" && row.evidenceJson?.demergerLeg === "RETAINED" &&
+          row.appliedHoldingId === out.appliedHoldingId) &&
+        legs.some(row => row.action === "MERGER_IN" && row.evidenceJson?.demergerLeg !== "RETAINED" &&
+          row.isin === "INE2WKE01011") &&
+        !current.some(h => sameScope(h, source) &&
+          (h.isin === "INE256C01024" || names.has(normalized(h.companyName))));
+    });
+    return matches.length === 1 ? { ...source, isin: "INE256C01024" } : source;
+  });
+}
+
+/**
  * Read-only display metadata. Allotment is not an acquisition cash flow and
  * must never replace the holding's original investment date.
  */

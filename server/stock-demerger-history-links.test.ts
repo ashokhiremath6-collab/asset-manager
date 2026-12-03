@@ -96,6 +96,54 @@ test("saved pre-demerger checkpoint restores legacy history links and both XIRRs
   assert.deepEqual({ parent, child, trades, corrections }, originals);
 });
 
+test("Triveni receiving XIRR retains verified purchases and broker sales after its predecessor fully exits", () => {
+  const oldName = "Triveni Engineering & Industries Ltd.";
+  const oldIsin = "INE256C01024";
+  const newIsin = "INE2WKE01011";
+  const sources = [
+    { ...source, companyName: oldName, isin: null, ticker: null },
+    { ...parent, companyName: oldName, isin: null, ticker: null },
+  ];
+  const receiving = { ...child, companyName: "Triveni Power Transmission Ltd", isin: newIsin };
+  const ledger = trades.map(row => ({
+    ...row,
+    name: row.id === "received" ? receiving.companyName : oldName,
+    isin: row.id === "received" ? newIsin : null,
+    evidenceJson: row.evidenceJson ? {
+      ...row.evidenceJson, merger: { ...merger, newIsin },
+    } : undefined,
+  }));
+  const sale = { ...scope, id: "broker-exit", name: oldName, isin: oldIsin, action: "SELL",
+    tradeDate: "2026-08-02", quantity: 200, amount: 14000, contractNoteImportId: "exit-note" };
+  const allRows = [...ledger, sale];
+  const original = structuredClone({ sources, receiving, allRows });
+  const linked = projectStockLedgerSnapshotLinks([receiving], sources, allRows);
+  const report = buildDirectEquityCompleteHistory({
+    holdings: [receiving], ledgerRows: prepareDirectStockWorkingHistory([receiving], linked),
+    terminalDate: "2026-08-08",
+  });
+  const result = report.currencies[0];
+  const target = result.securities.find(s => s.name === receiving.companyName)!;
+  const predecessor = result.securities.find(s => s.name !== receiving.companyName)!;
+  assert.equal(result.securities.length, 2);
+  assert.equal(predecessor.quantityReconciliation.currentQuantity, 0);
+  assert.equal(predecessor.quantityReconciliation.status, "MATCHED");
+  assert.equal(target.demergerFlowsVerified, true, JSON.stringify(target.reconciliation));
+  assert.notEqual(target.xirrPct, null);
+  assert.notEqual(target.currentHoldingsXirrPct, null);
+  assert.equal(target.flows.find(f => f.date === before.purchaseDate)!.amount, -3000);
+  assert.equal(target.flows.some(f => f.date === merger.mergerDate), false);
+  assert.deepEqual({ sources, receiving, allRows }, original);
+
+  // Conflicting corporate-action ownership cannot identify the old sources.
+  for (const change of [{ entityId: "foreign" }, { tenantId: "foreign" },
+    { currency: "USD" }, { positionLinkBlocked: true }]) {
+    const invalid = allRows.map(row => row.id === "received" ? { ...row, ...change } : row);
+    const blocked = projectStockLedgerSnapshotLinks([receiving], sources, invalid);
+    assert.equal(blocked.find(row => row.id === "purchase")!.positionLinkHistorical, undefined);
+  }
+});
+
 test("missing, conflicting, foreign or changed-identity checkpoints cannot rescue a history association", () => {
   for (const rows of [
     [],

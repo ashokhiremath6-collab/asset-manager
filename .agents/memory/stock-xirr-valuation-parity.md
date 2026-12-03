@@ -73,3 +73,9 @@ Approval to backtrack historical shares from today's position does not authorize
 **Why:** A saved aggregate purchase cost can hide multiple acquisitions, prior exits and distributions. Valid dated shares can coexist with unavailable cost and XIRR; a plausible return would otherwise misrepresent incomplete evidence.
 
 **How to apply:** Preserve dated shares and marks when actual inception trades are missing. Refuse unknown intraday cost/cycle ordering and unverified corporate-action continuity. Historical financial totals must not treat unavailable cost or gains as zero.
+
+Demergers can need a fully exited predecessor's verified historical identity, not just the receiving company's current holding.
+
+**Why:** Older identifier-less purchases, later identifier-bearing broker sales and corporate-action legs can refer to different snapshots of the same predecessor. A current-only identity lookup splits its complete history and wrongly excludes the receiver's XIRR.
+
+**How to apply:** Preserve explicit, uniquely evidenced predecessor identity at read time. Allocation replay must include the verified historical rows and source IDs represented by the reconciled security's actual flows, including unlinked broker fills. Keep scope, conflict and numerical reconciliation checks; never manufacture an allotment purchase or rewrite approved transactions.
