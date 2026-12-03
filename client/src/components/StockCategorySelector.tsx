@@ -18,6 +18,11 @@ export function StockCategorySelector({
     id: string;
     quantity?: number | null;
     totalQuantity?: number | null;
+    stockAllocationScope?: {
+      quantity: number;
+      positionCount: number;
+      allocations: Array<{ id: string; name?: string; quantity: number }>;
+    };
     stockCategory?: { id: string; name: string } | null;
     stockCategoryAllocations?: Array<{ id: string; name: string; quantity: number; legacy?: boolean }>;
   };
@@ -36,35 +41,39 @@ export function StockCategorySelector({
     queryKey: ["stock-categories", portfolioId],
     queryFn: () => api.getStockCategories(portfolioId),
   });
-  const ownedQuantity = Number(holding.totalQuantity ?? holding.quantity) || 0;
+  const positionCount = holding.stockAllocationScope?.positionCount ?? 1;
+  const ownedQuantity = Number(holding.stockAllocationScope?.quantity ?? holding.totalQuantity ?? holding.quantity) || 0;
   const initialAllocations = () => {
-    const rows = holding.stockCategoryAllocations?.length
+    const rows = holding.stockAllocationScope?.allocations ?? (holding.stockCategoryAllocations?.length
       ? holding.stockCategoryAllocations
       : holding.stockCategory
         ? [{ ...holding.stockCategory, quantity: ownedQuantity }]
-        : [];
+        : []);
     return Object.fromEntries(rows.map((row) => [row.id, String(row.quantity)]));
   };
   const [allocationDraft, setAllocationDraft] = useState<Record<string, string>>(initialAllocations);
   useEffect(() => {
     setAllocationDraft(initialAllocations());
-  }, [holding.id, holding.stockCategoryAllocations, holding.stockCategory?.id, ownedQuantity]);
+  }, [holding.id, holding.stockCategoryAllocations, holding.stockCategory?.id, holding.stockAllocationScope, ownedQuantity]);
   const allocationRows = Object.entries(allocationDraft)
     .map(([categoryId, value]) => ({ categoryId, quantity: Number(value) }))
     .filter((row) => Number.isFinite(row.quantity) && row.quantity > 0);
   const allocatedQuantity = allocationRows.reduce((sum, row) => sum + row.quantity, 0);
   const allocationError = allocatedQuantity > ownedQuantity + 1e-8
     ? `Allocated quantity exceeds owned shares by ${(allocatedQuantity - ownedQuantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}`
-    : null;
+    : positionCount > 1 && allocationRows.length > 0 &&
+      (allocationRows.length !== 1 || Math.abs(allocatedQuantity - ownedQuantity) > 1e-6)
+      ? "Assign all shares to one strategy. A partial split needs position-specific history."
+      : null;
   const saveAllocations = useMutation({
-    mutationFn: () => api.allocateStockCategories(portfolioId, holding.id, allocationRows),
+    mutationFn: () => api.allocateStockCategories(portfolioId, holding.id, allocationRows, ownedQuantity, positionCount),
     onSuccess: async (result) => {
       // Reflect the confirmed response immediately so reopening the holding
       // during the background refresh cannot expose the old allocation.
       const allocations = result.allocations.map((row: { categoryId: string; categoryName: string; quantity: number }) => ({
         id: row.categoryId, name: row.categoryName, quantity: row.quantity,
       }));
-      queryClient.setQueriesData<any[]>({
+      if (positionCount === 1) queryClient.setQueriesData<any[]>({
         predicate: query => ["holdings", "stock-position-holdings", "direct-equity-consolidated-holdings"].includes(String(query.queryKey[0])),
       }, rows => Array.isArray(rows) ? rows.map(row => row.id === holding.id
         ? { ...row, stockCategory: null, stockCategoryAllocations: allocations }
@@ -128,9 +137,13 @@ export function StockCategorySelector({
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">Shares owned</span>
+          <span className="text-muted-foreground">{positionCount > 1 ? "Total shares across this owner's positions" : "Shares owned"}</span>
           <span className="font-mono font-semibold">{ownedQuantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })}</span>
         </div>
+        {positionCount > 1 && <p className="text-xs text-muted-foreground">
+          This stock has {positionCount} separate positions for this owner. This window assigns their combined shares to one strategy; quantities, costs and histories remain separate and unchanged.
+          This row owns {Number(holding.totalQuantity ?? holding.quantity ?? 0).toLocaleString("en-IN")} shares.
+        </p>}
         <div className="space-y-2">
           {(categories || []).map((category) => (
             <div key={category.id} className="grid grid-cols-[1fr_140px] items-center gap-3">

@@ -192,6 +192,9 @@ import {
   isStockCategoryPortfolio,
   normalizeCategoryName,
   stockCategoryOwnerKey,
+  stockAllocationScope,
+  validateSharedStockAllocation,
+  projectSharedStockAllocations,
   validateStockCategoryAllocations,
 } from "./stock-categories";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -9603,6 +9606,7 @@ export async function registerRoutes(
   });
 
   app.put("/api/portfolios/:portfolioId/stock-category-allocations", async (req: Request, res: Response) => {
+    try {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
@@ -9633,8 +9637,16 @@ export async function registerRoutes(
     const ownerKey = stockCategoryOwnerKey(holding);
     const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
       await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
-      const [currentHolding] = await overlayHoldingRows(tx, tenantId, "equity_holding", [holding]);
-      const validationError = validateStockCategoryAllocations(Number(currentHolding?.quantity), allocations);
+      const siblings = await overlayHoldingRows(tx, tenantId, "equity_holding",
+        await storage.getHoldingsBySnapshot(holding.snapshotId!, tx));
+      const currentHolding = siblings.find(row => row.id === holding.id);
+      if (!currentHolding) return { validationError: "Holding is no longer available. Reload before allocating." } as const;
+      const scope = stockAllocationScope(currentHolding, siblings);
+      if (Number(req.body?.expectedQuantity) !== scope.quantity ||
+        Number(req.body?.expectedPositionCount) !== scope.positionCount) {
+        return { validationError: "The allocation scope changed. Reload the stock and review its current shares before saving." } as const;
+      }
+      const validationError = validateSharedStockAllocation(scope, allocations);
       if (validationError) return { validationError } as const;
       const categoryIds = allocations.map((row) => row.categoryId);
       const categories = categoryIds.length
@@ -9679,6 +9691,9 @@ export async function registerRoutes(
     if ("validationError" in result) { res.status(400).json({ message: result.validationError }); return; }
     if ("notFound" in result) { res.status(404).json({ message: "One or more strategies were not found" }); return; }
     res.json(result);
+    } catch {
+      res.status(500).json({ message: "The allocation save could not be confirmed. Reload this stock to check its saved allocation before trying again. No share quantities or transaction history were changed by this allocation request." });
+    }
   });
 
   // ─── Snapshots ──────────────────────────────────────
@@ -9939,7 +9954,9 @@ export async function registerRoutes(
         ? demergerStockAssignments(tenantId, { ...h, ticker: h.ticker || sym || null },
             displayHoldings, ledgerTransactions, categoryAssignments)
         : findStockAssignments({ ...h, ticker: h.ticker || sym || null }, categoryAssignments);
-      const resolvedCategoryAllocations = categoryAllocations.map((assignment) => ({
+      const allocationScope = stockAllocationScope(h, displayHoldings);
+      const projectedCategoryAllocations = projectSharedStockAllocations(h, displayHoldings, categoryAllocations);
+      const resolvedCategoryAllocations = projectedCategoryAllocations.map((assignment) => ({
         id: assignment.categoryId,
         name: assignment.categoryName,
         quantity: assignment.allocatedQuantity == null
@@ -9947,7 +9964,7 @@ export async function registerRoutes(
           : Math.min(Number(h.quantity) || 0, Number(assignment.allocatedQuantity) || 0),
         legacy: !assignment.ownerKey,
       }));
-      const categoryAssignment = categoryAllocations.length === 1 ? categoryAllocations[0] : null;
+      const categoryAssignment = projectedCategoryAllocations.length === 1 ? projectedCategoryAllocations[0] : null;
       const stockPerformance = portfolio.type === "DIRECT_EQUITY"
         ? calculateStockHoldingPerformance({
             ...ledgerOptions, holding: h, quote, snapshotDate: snap.asOfDate, currency: investmentCurrency,
@@ -9990,6 +10007,13 @@ export async function registerRoutes(
           ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
           : null,
         stockCategoryAllocations: resolvedCategoryAllocations,
+        stockAllocationScope: {
+          ...allocationScope,
+          allocations: categoryAllocations.map(row => ({
+            id: row.categoryId, name: row.categoryName,
+            quantity: row.allocatedQuantity ?? allocationScope.quantity,
+          })),
+        },
       };
     });
     res.json(enriched);

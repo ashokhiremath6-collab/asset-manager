@@ -1,4 +1,7 @@
 export type StockIdentity = {
+  id?: string;
+  quantity?: number | null;
+  currency?: string | null;
   securityId?: string | null;
   isin?: string | null;
   ticker?: string | null;
@@ -6,6 +9,49 @@ export type StockIdentity = {
   entityName?: string | null;
   rawRowJson?: unknown;
 };
+
+/** Allocations belong to an owner/security, not to each duplicate position row. */
+export function stockAllocationScope<T extends StockIdentity>(holding: T, holdings: T[]) {
+  const identity = assignmentIdentity(holding);
+  const positions = holdings.filter(row => {
+    if (stockCategoryOwnerKey(row) !== stockCategoryOwnerKey(holding) ||
+      (row.currency || "INR") !== (holding.currency || "INR")) return false;
+    const other = assignmentIdentity(row);
+    if (identity.securityId && other.securityId) return identity.securityId === other.securityId;
+    if (identity.normalizedIsin && other.normalizedIsin) return identity.normalizedIsin === other.normalizedIsin;
+    return !!identity.normalizedTicker && identity.normalizedTicker === other.normalizedTicker;
+  });
+  return {
+    positionCount: positions.length,
+    quantity: positions.reduce((total, row) => total + Math.max(0, Number(row.quantity) || 0), 0),
+  };
+}
+
+export function validateSharedStockAllocation(
+  scope: { positionCount: number; quantity: number },
+  allocations: Array<{ categoryId: string; quantity: number }>,
+): string | null {
+  const invalid = validateStockCategoryAllocations(scope.quantity, allocations);
+  if (invalid) return invalid;
+  if (scope.positionCount > 1 && allocations.length &&
+    (allocations.length !== 1 || Math.abs(allocations[0].quantity - scope.quantity) > 1e-6)) {
+    return "This owner has multiple positions in this stock. Assign all shares to one strategy; a partial split needs position-specific history.";
+  }
+  return null;
+}
+
+/** Never apply the same finite allocation independently to two positions. */
+export function projectSharedStockAllocations<T extends StoredStockAssignment>(
+  holding: StockIdentity, holdings: StockIdentity[], assignments: T[],
+): T[] {
+  const scope = stockAllocationScope(holding, holdings);
+  if (scope.positionCount <= 1) return assignments;
+  if (assignments.length !== 1) return [];
+  const assignment = assignments[0];
+  if (assignment.allocatedQuantity == null) return assignments;
+  if (Math.abs(assignment.allocatedQuantity - scope.quantity) > 1e-6) return [];
+  return [{ ...assignment, allocatedQuantity: Number(holding.quantity) || 0 }];
+}
 
 export type StoredStockAssignment = {
   securityId: string | null;

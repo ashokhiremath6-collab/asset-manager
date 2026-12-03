@@ -6,8 +6,45 @@ import {
   findStockAssignments,
   normalizeCategoryName,
   stockCategoryOwnerKey,
+  stockAllocationScope,
+  validateSharedStockAllocation,
+  projectSharedStockAllocations,
   validateStockCategoryAllocations,
 } from "./stock-categories";
+
+test("multiple positions share one allocation budget without duplicating shares", () => {
+  const first = { id: "purchase", entityId: "owner", isin: "INE123", quantity: 11000, currency: "INR" };
+  const second = { ...first, id: "demerger", quantity: 7743 };
+  const rows = [first, second, { ...first, entityId: "another" },
+    { ...first, isin: "OTHER" }, { ...first, currency: "USD" }];
+  const original = structuredClone(rows);
+  const scope = stockAllocationScope(first, rows);
+  assert.deepEqual(scope, { positionCount: 2, quantity: 18743 });
+  assert.match(validateSharedStockAllocation(scope, [{ categoryId: "stocks-2", quantity: 7743 }])!, /all shares/);
+  assert.match(validateSharedStockAllocation(scope, [
+    { categoryId: "stocks-2", quantity: 7743 }, { categoryId: "algorithm", quantity: 11000 },
+  ])!, /all shares/);
+  const assignment = { securityId: null, normalizedIsin: "INE123", normalizedTicker: null,
+    categoryId: "stocks-2", ownerKey: "id:owner", allocatedQuantity: 18743 };
+  assert.equal(validateSharedStockAllocation(scope, [{ categoryId: "stocks-2", quantity: 18743 }]), null);
+  const projected = [first, second].flatMap(row => projectSharedStockAllocations(row, rows, [assignment]));
+  assert.deepEqual(projected.map(row => row.allocatedQuantity), [11000, 7743]);
+  assert.equal(projected.reduce((sum, row) => sum + row.allocatedQuantity!, 0), 18743);
+  assert.deepEqual(projectSharedStockAllocations(first, rows, [{ ...assignment, allocatedQuantity: 7743 }]), []);
+  assert.deepEqual(rows, original, "allocation projection cannot mutate financial positions");
+  assert.equal(assignment.allocatedQuantity, 18743);
+});
+
+test("whole-security assignments retain each position's full quantity", () => {
+  const rows = [
+    { id: "a", entityId: "owner", isin: "INE123", quantity: 50 },
+    { id: "b", entityId: "owner", isin: "INE123", quantity: 20 },
+  ];
+  const assignment = { securityId: null, normalizedIsin: "INE123", normalizedTicker: null,
+    categoryId: "stocks-2", ownerKey: "id:owner", allocatedQuantity: null };
+  assert.deepEqual(projectSharedStockAllocations(rows[0], rows, [assignment]), [assignment]);
+  assert.equal(validateSharedStockAllocation(stockAllocationScope(rows[0], rows), []), null);
+});
 
 test("category names normalize whitespace and case for portfolio uniqueness", () => {
   assert.equal(normalizeCategoryName("  Long   Term  "), "long term");

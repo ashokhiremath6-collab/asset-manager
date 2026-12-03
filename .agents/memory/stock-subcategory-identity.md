@@ -22,6 +22,12 @@ Legacy assignments created before owner allocation are safe only when the securi
 
 **How to apply:** Project assignments onto current holdings at read time. New purchases may assign a subcategory in the same transaction as the single holding mutation; assigning or changing a subcategory on an existing holding must never alter its authoritative quantity. Validate replacements atomically against the correction-overlaid current quantity.
 
+If one owner has multiple separate positions in the same security, the existing owner/security allocation is a combined budget, not a budget to repeat on every position. Only a whole-stock assignment to one strategy has unambiguous position attribution; partial splits across separate positions require position-specific history.
+
+**Why:** Repeating one saved allocation on a separate purchase and a demerger position can display the same shares twice and hide the real remaining quantity.
+
+**How to apply:** Show the combined allocation scope and the selected row's own quantity separately. Preserve each position's quantities, costs and ledger; reject ambiguous partial writes and require fresh scope review when the combined quantity changes.
+
 Group XIRR is a current-holdings view, not a reconstructed lifetime strategy return. Combine actual dated cash flows for fully selected positions; do not average their returns or assume a present-day partial allocation applied throughout history.
 
 **Why:** Current allocation quantities do not establish which historical purchases and sales belonged to a strategy. Scaling the full holding's history would silently invent that attribution.

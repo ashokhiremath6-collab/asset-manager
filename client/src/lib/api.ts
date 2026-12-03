@@ -450,9 +450,11 @@ export const api = {
     portfolioId: string,
     holdingId: string,
     allocations: Array<{ categoryId: string; quantity: number }>,
+    expectedQuantity: number,
+    expectedPositionCount: number,
   ) =>
     fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/stock-category-allocations`, {
-      method: "PUT", body: JSON.stringify({ holdingId, allocations }),
+      method: "PUT", body: JSON.stringify({ holdingId, allocations, expectedQuantity, expectedPositionCount }),
     }),
   recordStockHistory: (
     portfolioId: string,
