@@ -6,13 +6,38 @@ import { reviewedFifoDemerger } from "./reviewed-demerger-cost-basis";
 
 type Position = InvestmentPosition & { quantity?: number | null };
 
-/** User-confirmed default for the new Triveni company; explicit assignments win. */
+/** User-confirmed defaults; preserve explicit choices except the reviewed stale allocation. */
 export function demergerStockAssignments<T extends StoredStockAssignment>(
   tenantId: string, holding: Position, positions: Position[],
   trades: Array<LinkedTrade & Partial<Pick<DirectEquityLedgerRow, "tenantId" | "action" | "evidenceJson">>>,
   assignments: T[],
 ): T[] {
   const explicit = findStockAssignments(holding, assignments);
+  // User-confirmed correction: the old 7,743-share Algorithm allocation was
+  // repeated across Cellular's independent purchase and demerger positions.
+  // Correct only that exact stale assignment, at read time. A subsequent saved
+  // assignment takes precedence; no holdings, trades or saved quantities change.
+  if (tenantId === reviewedFifoDemerger.tenantId &&
+      holding.portfolioId === reviewedFifoDemerger.portfolioId &&
+      holding.entityId === "41a585fc-2489-4fd7-afce-f64342954ad2" &&
+      normalizeStockIsin(holding.isin) === "INE2WKE01011" &&
+      (holding.currency || "INR") === "INR" &&
+      explicit.length === 1 && explicit[0].categoryName === "Algorithm" &&
+      explicit[0].ownerKey === `id:${holding.entityId}` &&
+      Number(explicit[0].allocatedQuantity) === 7743) {
+    const approvedCategory = assignments.filter(a =>
+      a.ownerKey === `id:${holding.entityId}` &&
+      a.categoryName === "Stocks India 2" &&
+      a.normalizedIsin === "INE256C01024" &&
+      Number(a.allocatedQuantity) === 12600);
+    if (approvedCategory.length === 1) return [{
+      ...approvedCategory[0], securityId: holding.securityId || null,
+      normalizedIsin: "INE2WKE01011", normalizedTicker: holding.ticker || null,
+      // Whole-security membership lets each distinct position retain its full
+      // quantity rather than repeating one finite budget on both rows.
+      allocatedQuantity: null,
+    }];
+  }
   if (explicit.length || normalizeStockIsin(holding.isin) !== "INE2WKE01011") return explicit;
   // Explicitly approved existing lots, including the independent 11,000-share
   // purchase. Read-time membership only: never recreate holdings or trades.

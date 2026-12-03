@@ -2,6 +2,36 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { demergerStockAssignments } from "./demerger-stock-category";
 import { reviewedFifoDemerger as scope } from "./reviewed-demerger-cost-basis";
+import { projectSharedStockAllocations } from "./stock-categories";
+
+test("reviewed Cellular correction puts both current Triveni positions in Stocks India 2 once", () => {
+  const owner = "41a585fc-2489-4fd7-afce-f64342954ad2";
+  const holdings = [11000, 7743].map((quantity, index) => ({
+    id: `current-${index}`, entityId: owner, quantity, portfolioId: scope.portfolioId,
+    isin: "INE2WKE01011", currency: "INR", purchaseValue: index ? 2980537.57 : 5888970.53,
+  }));
+  const parent = { securityId: null, normalizedIsin: "INE256C01024", normalizedTicker: null,
+    categoryId: "two", categoryName: "Stocks India 2", ownerKey: `id:${owner}`, allocatedQuantity: 12600 };
+  const stale = { ...parent, normalizedIsin: "INE2WKE01011",
+    categoryId: "algorithm", categoryName: "Algorithm", allocatedQuantity: 7743 };
+  const assignments = [parent, stale];
+  const before = JSON.stringify({ holdings, assignments });
+  const projected = holdings.map(h => projectSharedStockAllocations(h, holdings,
+    demergerStockAssignments(scope.tenantId, h, holdings, [], assignments)));
+  assert.deepEqual(projected.map(rows => rows[0]?.categoryId), ["two", "two"]);
+  assert.deepEqual(projected.map((rows, index) =>
+    rows[0]?.allocatedQuantity ?? holdings[index].quantity), [11000, 7743]);
+  assert.equal(JSON.stringify({ holdings, assignments }), before);
+  assert.equal(demergerStockAssignments("other-tenant", holdings[0], holdings, [], assignments)[0]?.categoryId, "algorithm");
+  assert.deepEqual(demergerStockAssignments(scope.tenantId,
+    { ...holdings[0], entityId: "other-owner" }, holdings, [], assignments), []);
+  assert.deepEqual(demergerStockAssignments(scope.tenantId,
+    { ...holdings[0], isin: "OTHER" }, holdings, [], assignments), []);
+  assert.equal(demergerStockAssignments(scope.tenantId,
+    { ...holdings[0], portfolioId: "other-book" }, holdings, [], assignments)[0]?.categoryId, "algorithm");
+  const future = { ...stale, categoryId: "three", categoryName: "Stocks India 3", allocatedQuantity: null };
+  assert.deepEqual(demergerStockAssignments(scope.tenantId, holdings[0], holdings, [], [parent, future]), [future]);
+});
 
 test("approved allotted lots and separate purchase appear in Stocks India 2 without financial mutations", () => {
   const lots = [
