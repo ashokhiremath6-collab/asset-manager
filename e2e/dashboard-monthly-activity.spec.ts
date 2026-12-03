@@ -101,3 +101,53 @@ test("phone layout retains accessible month selection, summaries and activity", 
   expect(overflow).toBe(false);
   await page.screenshot({ path: "/tmp/dashboard-monthly-activity-mobile.png", fullPage: true });
 });
+
+test("stalled activity stops loading with a retry instead of an endless spinner", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/dashboard/monthly-activity?*", async r => {
+    if (++requests === 1) return;
+    await r.fulfill(json({ month: "2026-10", items: rows }));
+  });
+  await page.goto("/dashboard-monthly-activity-test.html");
+  await expect(page.getByLabel("Loading monthly activity")).toBeVisible();
+  await page.clock.runFor(15_100);
+  await expect(page.getByText("Monthly activity took too long to load. Please retry.")).toBeVisible();
+  await expect(page.getByLabel("Loading monthly activity")).toHaveCount(0);
+  await expect(page.getByText("No recorded activity for October 2026")).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Sample PE", { exact: true })).toBeVisible();
+  expect(requests).toBe(2);
+});
+
+test("background refresh stays quiet, retains rows on failure, and still receives saved changes", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/dashboard/monthly-activity?*", async r => {
+    requests++;
+    if (requests === 2) return;
+    await r.fulfill(json({ month: "2026-10", items: requests >= 3 ? rows.slice(0, 1) : rows }));
+  });
+  await page.goto("/dashboard-monthly-activity-test.html");
+  const panel = page.getByTestId("monthly-activity-panel");
+  await expect(page.getByText("Sample PE", { exact: true })).toBeVisible();
+  await page.clock.runFor(61_000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.clock.runFor(100);
+  expect(requests).toBe(1);
+  await page.getByRole("button", { name: "Simulate saved activity" }).click();
+  await expect.poll(() => requests).toBe(2);
+  await expect(panel.getByText("Refreshing", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Sample PE", { exact: true })).toBeVisible();
+  await page.clock.runFor(15_100);
+  await expect(page.getByText("Monthly activity could not be refreshed")).toBeVisible();
+  await expect(page.getByText(/Showing the last loaded activity/)).toBeVisible();
+  await expect(page.getByText("Sample PE", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Sample PE", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Monthly activity could not be refreshed")).toHaveCount(0);
+  await expect(page.getByText("Sample Fund", { exact: true })).toBeVisible();
+  expect(requests).toBe(3);
+});

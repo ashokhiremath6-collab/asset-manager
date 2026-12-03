@@ -267,11 +267,28 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/activity?${query.toString()}`);
   },
-  getDashboardMonthlyActivity: (month: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
+  getDashboardMonthlyActivity: async (month: string, entityIds?: string[] | null, includeUnassigned?: boolean, signal?: AbortSignal) => {
     const query = new URLSearchParams({ month });
     if (entityIds?.length) query.set("entityIds", entityIds.join(","));
     if (includeUnassigned) query.set("includeUnassigned", "1");
-    return fetchAPI(`/dashboard/monthly-activity?${query}`) as Promise<import("@shared/dashboard-monthly-activity").DashboardMonthlyActivity>;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    let timedOut = false;
+    if (signal?.aborted) cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15_000);
+    try {
+      return await fetchAPI(`/dashboard/monthly-activity?${query}`, { signal: controller.signal }) as import("@shared/dashboard-monthly-activity").DashboardMonthlyActivity;
+    } catch (error) {
+      if (timedOut) throw new Error("Monthly activity took too long to load. Please retry.");
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    }
   },
 
   // Portfolios

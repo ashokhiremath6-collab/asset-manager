@@ -194,8 +194,11 @@ export function DashboardMonthlyActivity({
   );
   const query = useQuery<DashboardMonthlyActivityData>({
     queryKey: ["dashboard-monthly-activity", month, idsKey],
-    queryFn: () => api.getDashboardMonthlyActivity(month, entityIds, includeUnassigned),
+    queryFn: ({ signal }) => api.getDashboardMonthlyActivity(month, entityIds, includeUnassigned, signal),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
   const items = useMemo(
     () => [...(query.data?.items ?? [])].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
@@ -223,8 +226,8 @@ export function DashboardMonthlyActivity({
   const chooseMonth = (value: string) => {
     if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value <= todayMonth && value >= "1900-01") setMonth(value);
   };
-  const busy = query.isLoading || query.isFetching;
-  const showRows = !query.isError && !query.isLoading;
+  const hasData = query.data !== undefined;
+  const showRows = hasData && !query.isLoading;
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm" data-testid="monthly-activity-panel">
@@ -239,6 +242,9 @@ export function DashboardMonthlyActivity({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5" aria-label="Choose activity month">
+          <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Refresh monthly activity" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            <RotateCw className="h-4 w-4" aria-hidden="true" />
+          </Button>
           <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Previous month" onClick={() => chooseMonth(shiftMonth(month, -1))}>
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -260,13 +266,19 @@ export function DashboardMonthlyActivity({
 
       {query.isError ? (
         <div className="flex flex-col items-center justify-center gap-2 px-5 py-9 text-center" role="alert">
-          <p className="text-sm font-medium text-foreground">Monthly activity could not be loaded</p>
+          <p className="text-sm font-medium text-foreground">{hasData ? "Monthly activity could not be refreshed" : "Monthly activity could not be loaded"}</p>
+          <p className="text-xs text-muted-foreground">
+            {hasData && "Showing the last loaded activity. "}
+            {query.error instanceof Error ? query.error.message : "Please retry."}
+          </p>
           <p className="text-xs text-muted-foreground">{monthLabel(month)} · {scopeLabel}</p>
           <Button variant="outline" size="sm" onClick={() => query.refetch()}>
             <RotateCw className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Try again
           </Button>
         </div>
-      ) : query.isLoading ? (
+      ) : null}
+
+      {query.isLoading ? (
         <div className="space-y-3 px-5 py-6" aria-label="Loading monthly activity" aria-busy="true">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Loading {monthLabel(month)}…
@@ -274,7 +286,7 @@ export function DashboardMonthlyActivity({
           <div className="h-10 animate-pulse rounded-md bg-muted/70" />
           <div className="h-10 animate-pulse rounded-md bg-muted/50" />
         </div>
-      ) : !items.length ? (
+      ) : hasData && !items.length ? (
         <div className="px-5 py-9 text-center">
           <p className="text-sm font-medium text-foreground">No recorded activity for {monthLabel(month)}</p>
           <p className="mt-1 text-xs text-muted-foreground">There are no investment or redemption records in this month for {scopeLabel}.</p>
@@ -306,11 +318,6 @@ export function DashboardMonthlyActivity({
         </div>
       ) : null}
 
-      {busy && !query.isLoading && (
-        <div className="flex items-center justify-center gap-2 border-t border-border/70 py-2 text-xs text-muted-foreground" aria-live="polite">
-          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />Refreshing
-        </div>
-      )}
       <footer className="border-t border-border/70 px-4 py-2.5 text-[11px] text-muted-foreground sm:px-5">
         {monthLabel(month)} · Amounts shown in their original currencies.
       </footer>
