@@ -20,3 +20,9 @@ Long statement previews must include the final summary, not just the first text 
 **Why:** Truncating a long statement before its summary allowed an intermediate transaction balance and date to be presented as the closing balance.
 
 **How to apply:** Keep beginning and ending evidence within extraction budgets. Validate any deterministic summary against one account, one period and exact cash arithmetic; never replace saved balances or transaction history merely by parsing a preview.
+
+A parser fix does not repair a statement already accepted under the same file hash. Verify duplicate-confirmation behavior before telling users that re-uploading will update a balance.
+
+**Why:** A corrected preview was treated as an unchanged duplicate, leaving an older dated balance as the account's current value.
+
+**How to apply:** Require an explicit before/after review bound to the saved balance revision; append the approved later-date correction with actor provenance, retain the original import, and make repeat confirmation idempotent. Balance-only correction must not replace imported transaction history.

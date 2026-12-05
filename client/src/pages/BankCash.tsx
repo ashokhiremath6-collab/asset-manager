@@ -215,7 +215,7 @@ function AccountDetailBody({ account, privacyMode, onEdit, onImport, onMove }: {
     statement_import: "Statement",
     manual_update: "Manual correction",
     manual_opening: "Opening balance",
-  }[source] || source);
+  }[source] || (source.startsWith('{"kind":"statement_correction",') ? "Reviewed statement correction — original balance retained" : source));
   return <>
     <DialogHeader>
       <div className="flex items-center gap-2">
@@ -384,7 +384,11 @@ function StatementDialog({
   const [sessionId, setSessionId] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [duplicate, setDuplicate] = useState(false);
+  const [recordedBalance, setRecordedBalance] = useState<{ balanceId: string; balanceDate: string; latestBalance: string } | null>(null);
+  const [correctionVerified, setCorrectionVerified] = useState(false);
   const [extract, setExtract] = useState<ReviewExtracted>(emptyExtract);
+  const correctionNeeded = !!recordedBalance && (recordedBalance.balanceDate !== extract.balanceDate ||
+    Number(recordedBalance.latestBalance) !== Number(extract.latestBalance));
   const [entityId, setEntityId] = useState("");
   const [candidateAccountId, setCandidateAccountId] = useState<string | null>(null);
   const [targetAccountId, setTargetAccountId] = useState<string | null>(null);
@@ -422,6 +426,8 @@ function StatementDialog({
     setSessionId("");
     setWarnings([]);
     setDuplicate(false);
+    setRecordedBalance(null);
+    setCorrectionVerified(false);
     setExtract(emptyExtract);
     setEntityId(account?.entityId || "");
     setCandidateAccountId(null);
@@ -455,6 +461,8 @@ function StatementDialog({
       });
       setWarnings(result.warnings || []);
       setDuplicate(Boolean(result.duplicate));
+      setRecordedBalance(result.recordedBalance || null);
+      setCorrectionVerified(false);
       setCandidateAccountId(candidate?.id || null);
       setTargetAccountId(selectedAccount?.id || candidate?.id || null);
       setDestinationReviewed(!selectedAccount && !candidate);
@@ -478,7 +486,7 @@ function StatementDialog({
       });
       return;
     }
-    if (reviewError || (targetAccount && !statementVerified)) return;
+    if (reviewError || (targetAccount && !statementVerified) || (correctionNeeded && !correctionVerified)) return;
     if (!sessionId || !entityId || !(targetAccount?.bankName || extract.bankName?.trim()) || !extract.balanceDate || extract.latestBalance == null) {
       toast({
         title: "Complete the review",
@@ -501,8 +509,9 @@ function StatementDialog({
         currency: targetAccount?.currency || extract.currency?.trim() || "INR",
         balanceDate: extract.balanceDate,
         latestBalance: extract.latestBalance,
+        ...(correctionNeeded && recordedBalance ? { correctionReview: recordedBalance } : {}),
       });
-      toast({ title: duplicate ? "Statement already recorded" : "Statement reviewed and recorded" });
+      toast({ title: correctionNeeded ? "Reviewed balance correction recorded" : duplicate ? "Statement already recorded" : "Statement reviewed and recorded" });
       onDone();
     } catch (e) {
       toast({ title: "Could not confirm statement", description: errText(e), variant: "destructive" });
@@ -513,6 +522,7 @@ function StatementDialog({
 
   const update = (key: keyof ReviewExtracted, value: string) => {
     setStatementVerified(false);
+    setCorrectionVerified(false);
     setExtract(current => ({
       ...current,
       [key]: key === "latestBalance" ? (value === "" ? null : value) : value,
@@ -531,6 +541,7 @@ function StatementDialog({
     setTargetAccountId(destination?.id || null);
     setDestinationReviewed(true);
     setStatementVerified(false);
+    setCorrectionVerified(false);
     if (destination?.entityId) {
       setEntityId(destination.entityId);
       setExtract(current => ({
@@ -692,6 +703,16 @@ function StatementDialog({
               Saving keeps the existing bank name; it does not create or merge accounts.
             </p>}
             {reviewError && <p role="alert" className="text-sm text-destructive">{reviewError}</p>}
+            {correctionNeeded && recordedBalance && <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p className="font-semibold">Review correction to an already-recorded statement</p>
+              <p>Saved: {money(recordedBalance.latestBalance, extract.currency || "INR")} as of {date(recordedBalance.balanceDate)}.</p>
+              <p>Corrected: {money(extract.latestBalance, extract.currency || "INR")} as of {date(extract.balanceDate)}.</p>
+              <p>This appends a reviewed balance correction to the original account. The original import and balance remain in history; no transactions are created or changed.</p>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={correctionVerified} onChange={event => setCorrectionVerified(event.target.checked)} />
+                I checked both figures and approve this closing balance and date correction.
+              </label>
+            </div>}
             {targetAccount && destinationReviewed && (
               <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
                 <input type="checkbox" className="mt-1" checked={statementVerified} onChange={event => setStatementVerified(event.target.checked)} />
@@ -701,9 +722,9 @@ function StatementDialog({
             )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button variant="ghost" onClick={reset}>Choose another file</Button>
-              <Button disabled={busy || !destinationReviewed || !!reviewError || (!!targetAccount && !statementVerified)} onClick={confirm}>
+              <Button disabled={busy || !destinationReviewed || !!reviewError || (!!targetAccount && !statementVerified) || (correctionNeeded && !correctionVerified)} onClick={confirm}>
                 {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
-                Confirm reviewed balance
+                {correctionNeeded ? "Confirm reviewed correction" : "Confirm reviewed balance"}
               </Button>
             </div>
           </div>

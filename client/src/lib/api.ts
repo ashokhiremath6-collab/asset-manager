@@ -102,6 +102,7 @@ export type BankStatementParseResponse = {
   warnings?: string[];
   candidateAccountId?: string | null;
   duplicate?: boolean;
+  recordedBalance?: { balanceId: string; balanceDate: string; latestBalance: string } | null;
 };
 export type BankStatementConfirmInput = {
   sessionId: string;
@@ -115,6 +116,7 @@ export type BankStatementConfirmInput = {
   currency: string;
   balanceDate: string;
   latestBalance: string;
+  correctionReview?: { balanceId: string; balanceDate: string; latestBalance: string };
 };
 
 export type DatedFxRate = {

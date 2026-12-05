@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
-import { persistBankStatementConfirmation } from "./bank-cash-store";
+import { persistBankStatementConfirmation, recordedBankStatementBalance } from "./bank-cash-store";
 import {
   bankCashAccounts,
   bankCashBalances,
@@ -213,6 +213,49 @@ test("concurrent confirmation is idempotent for one tenant and statement hash", 
   assert.equal(persisted.imports.length, 1);
   assert.equal(persisted.balances.length, 1);
   assert.equal(persisted.balances[0].latestBalance, "24680.13");
+});
+
+test("a reviewed later closing balance appends once and preserves the original import and provenance", async () => {
+  const input = { tenantId, userId, statementHash: `${tag}-review-correction`, accountId,
+    entityId, bankName: "Test Bank", currency: "INR", accountNumber: "100200300",
+    balanceDate: "2026-05-12", latestBalance: "900000.00" };
+  await withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input));
+  const original = await withBankCashTenantDbContext(userId, tenantId,
+    tx => recordedBankStatementBalance(tx, tenantId, input.statementHash));
+  assert.ok(original);
+  const corrected = { ...input, balanceDate: "2026-12-01", latestBalance: "210000.25" };
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId,
+    tx => persistBankStatementConfirmation(tx, corrected)), /explicitly review/);
+  const correctionReview = { balanceId: original.id, balanceDate: original.balanceDate, latestBalance: original.latestBalance };
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId,
+    tx => persistBankStatementConfirmation(tx, { ...corrected,
+      correctionReview: { ...correctionReview, latestBalance: "1.00" } })), /explicitly review/);
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId,
+    tx => persistBankStatementConfirmation(tx, { ...corrected, balanceDate: "2026-05-11", correctionReview })), /later closing date/);
+  const results = await Promise.all([1, 2].map(() => withBankCashTenantDbContext(userId, tenantId,
+    tx => persistBankStatementConfirmation(tx, { ...corrected, correctionReview }))));
+  assert.deepEqual(results.map(r => r.duplicate).sort(), [false, true]);
+  const state = await withBankCashTenantDbContext(userId, tenantId, async tx => ({
+    original: (await tx.select().from(bankCashBalances).where(eq(bankCashBalances.id, original.id)))[0],
+    latest: await recordedBankStatementBalance(tx, tenantId, input.statementHash),
+    imports: await tx.select().from(bankCashStatementImports).where(and(
+      eq(bankCashStatementImports.tenantId, tenantId),
+      eq(bankCashStatementImports.statementHash, input.statementHash))),
+  }));
+  assert.equal(state.original.latestBalance, input.latestBalance);
+  assert.equal(state.original.balanceDate, input.balanceDate);
+  assert.equal(state.imports.length, 1);
+  assert.equal(state.imports[0].balanceId, original.id);
+  assert.equal(state.latest?.latestBalance, corrected.latestBalance);
+  assert.equal(state.latest?.balanceDate, corrected.balanceDate);
+  const provenance = JSON.parse(state.latest!.source);
+  assert.equal(provenance.actorUserId, userId);
+  assert.equal(provenance.previousBalanceId, original.id);
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId,
+    tx => persistBankStatementConfirmation(tx, { ...corrected,
+      latestBalance: "220000.25", balanceDate: "2026-12-02", correctionReview })), /explicitly review/);
+  assert.equal(await withBankCashTenantDbContext(otherUserId, otherTenantId,
+    tx => recordedBankStatementBalance(tx, otherTenantId, input.statementHash)), null);
 });
 
 test("foreign-tenant account IDs are rejected without writing a balance", async () => {

@@ -1,4 +1,5 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
+import { bankCents } from "@shared/bank-statement-history";
 import {
   bankCashAccounts,
   bankCashBalances,
@@ -20,7 +21,23 @@ export type BankStatementConfirmation = {
   currency: string;
   balanceDate: string;
   latestBalance: string;
+  correctionReview?: { balanceId: string; balanceDate: string; latestBalance: string };
 };
+
+export async function recordedBankStatementBalance(tx: TenantDbTx, tenantId: string, statementHash: string) {
+  const [original] = await tx.select().from(bankCashStatementImports).where(and(
+    eq(bankCashStatementImports.tenantId, tenantId),
+    eq(bankCashStatementImports.statementHash, statementHash),
+  ));
+  if (!original) return null;
+  const prefix = `statement-correction:${original.id}:`;
+  const [balance] = await tx.select().from(bankCashBalances).where(and(
+    eq(bankCashBalances.tenantId, tenantId), eq(bankCashBalances.accountId, original.accountId),
+    or(eq(bankCashBalances.id, original.balanceId),
+      sql`left(${bankCashBalances.statementHash}, ${prefix.length}) = ${prefix}`),
+  )).orderBy(desc(bankCashBalances.createdAt), desc(bankCashBalances.id));
+  return balance || null;
+}
 
 function assertStatementAccountIdentity(
   account: typeof bankCashAccounts.$inferSelect, data: BankStatementConfirmation,
@@ -57,6 +74,34 @@ export async function persistBankStatementConfirmation(
     if (!existing) throw new Error("The original statement account could not be found.");
     if (existing.reclassifiedAt) throw new Error("This account has been moved to Fixed Income and cannot accept bank statements.");
     assertStatementAccountIdentity(existing, data);
+    const recorded = await recordedBankStatementBalance(tx, data.tenantId, data.statementHash);
+    if (!recorded) throw new Error("The original statement balance could not be found.");
+    const changed = recorded.balanceDate !== data.balanceDate ||
+      bankCents(recorded.latestBalance) !== bankCents(data.latestBalance);
+    if (changed) {
+      const review = data.correctionReview;
+      if (!review || review.balanceId !== recorded.id || review.balanceDate !== recorded.balanceDate ||
+        bankCents(review.latestBalance) !== bankCents(recorded.latestBalance)) {
+        throw new Error("This statement already has different saved figures. Re-read it and explicitly review the saved and corrected balances before confirming.");
+      }
+      if (!data.accountId || data.accountId !== existing.id) throw new Error("Choose the original account before correcting this statement.");
+      if (already.history) throw new Error("This statement has transaction history. Use its history reconciliation review; a balance-only correction cannot replace it.");
+      if (data.balanceDate <= recorded.balanceDate) throw new Error("This review supports a later closing date only. A same-date or earlier historical correction needs separate reconciliation.");
+      // Append rather than overwrite. Provenance lives with the balance under
+      // the same forced tenant RLS; the original import and evidence stay intact.
+      await tx.insert(bankCashBalances).values({
+        tenantId: data.tenantId, accountId: existing.id,
+        balanceDate: data.balanceDate, latestBalance: data.latestBalance,
+        statementHash: `statement-correction:${already.id}:${recorded.id}`,
+        source: JSON.stringify({
+          kind: "statement_correction", actorUserId: data.userId,
+          statementImportId: already.id, previousBalanceId: recorded.id,
+          previousBalanceDate: recorded.balanceDate, previousBalance: recorded.latestBalance,
+          reviewedBalanceDate: data.balanceDate, reviewedBalance: data.latestBalance,
+        }),
+      });
+      return { accountId: existing.id, duplicate: false };
+    }
     if (data.legacyHoldingId) {
       if (existing.legacyHoldingId && existing.legacyHoldingId !== data.legacyHoldingId) {
         throw Object.assign(new Error("This statement account is already linked to another legacy row."), { status: 409 });

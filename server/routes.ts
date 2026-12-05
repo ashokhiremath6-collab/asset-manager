@@ -140,6 +140,7 @@ import { fetchExchangePdf } from "./exchange-pdf";
 import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
+import { recordedBankStatementBalance } from "./bank-cash-store";
 import { ReportDiscrepancyReviewRequired, reviewReportDiscrepancies } from "./report-discrepancy-review";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { registerAifDistributionRoutes } from "./aif-distribution-routes";
@@ -2724,6 +2725,7 @@ type BankParseSession = {
   statementHash: string;
   extracted: BankStatementExtracted;
   warnings: string[];
+  recordedBalance?: { balanceId: string; balanceDate: string; latestBalance: string } | null;
   expiresAt: number;
 };
 const bankParseSessions = new Map<string, BankParseSession>();
@@ -2796,6 +2798,9 @@ const bankConfirmSchema = bankAccountBodySchema.extend({
   currency: sifZ.string().trim().length(3),
   balanceDate: isoDate,
   latestBalance: bankMoney,
+  correctionReview: sifZ.object({
+    balanceId: sifZ.string().uuid(), balanceDate: isoDate, latestBalance: bankMoney,
+  }).optional(),
 });
 
 function maskIdentifier(value: string | null): string | null {
@@ -3099,17 +3104,21 @@ function registerBankCashRoutes(app: Express) {
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = req.file; const parsed = await parseBankStatement(file.buffer, file.mimetype, file.originalname);
       const userId = (req.user as any).id;
-      const { prior, candidateAccountId } = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      const { prior, candidateAccountId, recordedBalance } = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
         const [priorImport] = await tx.select().from(bankCashStatementImports)
           .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, statementHash)));
-        if (priorImport) return { prior: priorImport, candidateAccountId: priorImport.accountId };
+        if (priorImport) {
+          const balance = await recordedBankStatementBalance(tx, tenantId, statementHash);
+          return { prior: priorImport, candidateAccountId: priorImport.accountId,
+            recordedBalance: balance ? { balanceId: balance.id, balanceDate: balance.balanceDate, latestBalance: balance.latestBalance } : null };
+        }
         const accounts = await tx.select().from(bankCashAccounts).where(and(
           eq(bankCashAccounts.tenantId, tenantId), isNull(bankCashAccounts.reclassifiedAt)));
         const candidate = findExactBankAccountCandidate(accounts, parsed.extracted.accountNumber, parsed.extracted.crn);
-        return { prior: null, candidateAccountId: candidate?.id || null };
+        return { prior: null, candidateAccountId: candidate?.id || null, recordedBalance: null };
       });
-      const sessionId = cacheBankParseSession({ tenantId, userId, statementHash, extracted: parsed.extracted, warnings: parsed.warnings });
-      res.json({ sessionId, extracted: parsed.extracted, warnings: parsed.warnings, candidateAccountId, duplicate: Boolean(prior) });
+      const sessionId = cacheBankParseSession({ tenantId, userId, statementHash, extracted: parsed.extracted, warnings: parsed.warnings, recordedBalance });
+      res.json({ sessionId, extracted: parsed.extracted, warnings: parsed.warnings, candidateAccountId, duplicate: Boolean(prior), recordedBalance });
     } catch (err: any) {
       res.status(err?.code === "STATEMENT_PROCESSING_LIMIT" ? 504 : 400).json({
         message: err.message || "Could not parse statement",
@@ -3125,6 +3134,12 @@ function registerBankCashRoutes(app: Express) {
       if (!parsed.success) return res.status(400).json({ message: "Invalid statement confirmation", errors: parsed.error.flatten() });
       const data = parsed.data; const userId = (req.user as any).id; const session = getBankParseSession(data.sessionId);
       if (!bankParseSessionBelongsTo(session, tenantId, userId)) return res.status(400).json({ message: "Statement parse session is missing, expired, or unavailable" });
+      if (data.correctionReview && (!session.recordedBalance ||
+        data.correctionReview.balanceId !== session.recordedBalance.balanceId ||
+        data.correctionReview.balanceDate !== session.recordedBalance.balanceDate ||
+        data.correctionReview.latestBalance !== session.recordedBalance.latestBalance)) {
+        return res.status(409).json({ message: "The saved-balance review changed. Re-read the statement before confirming a correction." });
+      }
       await withTenantDbContext(userId, tenantId, async (tx) => {
         const owner = await tenantEntity(data.entityId, tenantId, tx);
         if (!owner) throw new Error("Entity is not in the active tenant");
