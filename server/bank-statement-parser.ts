@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 import { maskedBankIdentifierSuffix } from "@shared/bank-statement-review";
 import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
+import { bankStatementTextWindow, readClassicBankSummary } from "./bank-summary-evidence";
 
 export type BankStatementExtracted = {
   bankName: string | null;
@@ -33,7 +34,7 @@ const PROMPT = `${STATEMENT_RECOGNITION_GUIDANCE}
 Extract account-level data from this bank account statement only. If the document type is uncertain, use documentType "non_bank_statement" but retain independently readable bank-account fields for user review. Never turn investment values into bank balances. Never invent a value.
 Return strict JSON:
 {"bankName":string|null,"accountHolder":string|null,"accountNumber":string|null,"crn":string|null,"accountType":string|null,"currency":string|null,"statementStartDate":"YYYY-MM-DD"|null,"statementEndDate":"YYYY-MM-DD"|null,"balanceDate":"YYYY-MM-DD"|null,"latestBalance":number|null,"documentType":string|null}
-latestBalance is the signed closing/current balance in ordinary currency units, not credits/debits or an available limit. Preserve a negative sign for an overdraft or negative closing balance. Dates must be ISO YYYY-MM-DD.`;
+latestBalance is the signed closing/current balance in ordinary currency units, not credits/debits or an available limit. Prefer the final statement summary and its statement-end date, never an intermediate transaction's running balance. Preserve a negative sign for an overdraft or negative closing balance. Dates must be ISO YYYY-MM-DD.`;
 
 function validDate(value: unknown): string | null {
   const s = typeof value === "string" ? value.trim() : "";
@@ -122,7 +123,7 @@ function pdfPages(buffer: Buffer): Buffer[] {
 async function askText(text: string, budget: StatementReadBudget): Promise<any> {
   const result = await openai.chat.completions.create({
     model: "gpt-5",
-    messages: [{ role: "system", content: "Return strict JSON only." }, { role: "user", content: `${PROMPT}\n\nSTATEMENT TEXT:\n${text.slice(0, 24000)}` }],
+    messages: [{ role: "system", content: "Return strict JSON only." }, { role: "user", content: `${PROMPT}\n\nSTATEMENT TEXT:\n${bankStatementTextWindow(text)}` }],
     response_format: { type: "json_object" },
   }, budget.requestOptions());
   budget.check();
@@ -177,8 +178,12 @@ async function parseBankWithinDeadline(buffer: Buffer, mimeType: string, origina
       text = parsed?.text || "";
     } catch { /* fall through to vision */ }
     if (text.trim()) {
+      const summary = readClassicBankSummary(text);
+      if (summary) readable = normalizeBankStatementExtraction(summary);
       const parsed = await askText(text, budget);
-      const normalized = normalizeBankStatementExtraction(parsed);
+      // Verified printed summary owns financial fields; AI supplies only
+      // ancillary identity details, never a conflicting running balance/date.
+      const normalized = normalizeBankStatementExtraction({ ...parsed, ...summary });
       readable = normalized;
       if (normalized.extracted.documentType !== "non_bank_statement" &&
           normalized.extracted.latestBalance != null && normalized.extracted.balanceDate) return normalized;

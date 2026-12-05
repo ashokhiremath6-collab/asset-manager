@@ -14,3 +14,9 @@ Classic multi-account exports may omit account type even when they provide full 
 **Why:** a schema's default is not statement evidence, and negative balances do not prove a particular product type.
 
 **How to apply:** preserve any existing known type; mark new accounts as unknown until explicitly reviewed.
+
+Long statement previews must include the final summary, not just the first text window or opening pages. Prefer a uniquely account-bound closing summary whose opening plus deposits minus withdrawals reconciles exactly; its balance date is the statement-end date.
+
+**Why:** Truncating a long statement before its summary allowed an intermediate transaction balance and date to be presented as the closing balance.
+
+**How to apply:** Keep beginning and ending evidence within extraction budgets. Validate any deterministic summary against one account, one period and exact cash arithmetic; never replace saved balances or transaction history merely by parsing a preview.
