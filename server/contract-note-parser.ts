@@ -1337,14 +1337,26 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
       },
     };
   });
-  const standaloneIsins = Array.from(new Set(
+  const summaryStandaloneIsins = Array.from(new Set(
+    (summaryBlock.match(/^(IN[EF][A-Z0-9]{9})$/gm) || [])
+      .map((value) => value.trim().toUpperCase())
+      .filter(isValidIsin),
+  ));
+  const trailingIsins = Array.from(new Set(
     (text.slice(end).match(/(?:^|\s)(IN[EF][A-Z0-9]{9})(?=\s|$)/gm) || [])
       .map((value) => value.trim().toUpperCase())
       .filter(isValidIsin),
   ));
+  // Prefer standalone ISINs printed inside the summary block (same row order as
+  // summary rows). Only fall back to trailing detail-section ISINs for a
+  // single-security note so execution-order ISINs are never zipped onto an
+  // alphabetical multi-security summary.
+  const positionalIsins = summaryStandaloneIsins.length === rows.length
+    ? summaryStandaloneIsins
+    : (rows.length === 1 && trailingIsins.length === 1 ? trailingIsins : []);
   return rows.map((row, index) => ({
     ...row,
-    isin: row.isin || (standaloneIsins.length === rows.length ? standaloneIsins[index] : null),
+    isin: row.isin || positionalIsins[index] || null,
   }));
 }
 
@@ -1370,14 +1382,20 @@ export function extractKotakDetailedTrades(
   const identityFor = (name: string) => {
     const key = contractSecurityKey(name);
     const firstToken = key.split(" ")[0];
-    const matches = identityRows.filter((row) => {
-      const candidate = contractSecurityKey(row.name || row.originalName || row.symbol);
-      const candidateFirst = candidate.split(" ")[0];
-      return candidate === key ||
-        (firstToken.length >= 5 && candidateFirst === firstToken) ||
-        (candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)));
-    });
-    return matches.length === 1 ? matches[0] : undefined;
+    const tiers: Array<(candidate: string) => boolean> = [
+      (candidate) => candidate === key,
+      (candidate) => candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)),
+    ];
+    if (firstToken.length >= 5) {
+      tiers.push((candidate) => candidate.split(" ")[0] === firstToken);
+    }
+    for (const predicate of tiers) {
+      const matches = identityRows.filter((row) =>
+        predicate(contractSecurityKey(row.name || row.originalName || row.symbol)));
+      if (matches.length === 1) return matches[0];
+      if (matches.length > 1) return undefined;
+    }
+    return undefined;
   };
 
   const rows: Record<string, unknown>[] = [];

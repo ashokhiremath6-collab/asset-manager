@@ -146,3 +146,41 @@ test("ambiguous summary identity is not assigned to a physical fill", () => {
   });
   assert.equal(rows[0].isin, null);
 });
+
+test("same-group stocks resolve uniquely and summary-block ISINs beat execution-order detail ISINs", () => {
+  const note = [
+    "KOTAK SECURITIES LTD.",
+    "Contract Note No. : 27540839 Trade Date 11/12/2026",
+    "UCC Code : TEST Branch Code : TEST",
+    "SYNTHETIC TEST CLIENT",
+    "Equity / EGR Segment Summary",
+    "ADANI ENTERPRIS 10 2,473.1000 2.4730 2,470.6270 24,706.27 -10 -24,706.27",
+    "ADANI PORTS AN 5 1,870.3000 1.8703 1,872.1703 9,360.85 5 9,360.85",
+    "BAJAJ AUTO LTD. 2 10,469.0000 10.4694 10,458.5306 20,917.06 -2 -20,917.06",
+    "BAJAJ FINSERV LT 4 1,865.8150 1.8658 1,863.9492 7,455.80 -4 -7,455.80",
+    "Page: 1 of 2",
+    "INE423A01024",
+    "INE742F01042",
+    "INE917I01010",
+    "INE918I01026",
+    "Exch Order",
+    // Detail section intentionally in different (execution) order from alphabetical summary
+    "NSE 1000000001 15:12:001001 15:12:00 BAJAJ FINSERV LTD. S 4 1,865.8150 1.8658 1,863.9492 -7,455.80",
+    "ISIN INE918I01026",
+    "NSE 1000000002 15:13:001002 15:13:00 ADANI PORTS AND SPEC B 5 1,870.3000 1.8703 1,872.1703 9,360.85",
+    "ISIN INE742F01042",
+    "NSE 1000000003 15:14:001003 15:14:00 BAJAJ AUTO LTD. S 2 10,469.0000 10.4694 10,458.5306 -20,917.06",
+    "ISIN INE917I01010",
+    "NSE 1000000004 15:15:001004 15:15:00 ADANI ENTERPRISES LT S 10 2,473.1000 2.4730 2,470.6270 -24,706.27",
+    "ISIN INE423A01024",
+  ].join("\n");
+  const result = parseVerifiedKotakText(note)!;
+  assert.ok(result, "same-group Kotak note should verify cleanly");
+  const byName = Object.fromEntries((result.trades as any[]).map(t => [t.originalName, t.isin]));
+  assert.deepEqual(byName, {
+    "ADANI ENTERPRISES LT": "INE423A01024",
+    "ADANI PORTS AND SPEC": "INE742F01042",
+    "BAJAJ AUTO LTD.": "INE917I01010",
+    "BAJAJ FINSERV LTD.": "INE918I01026",
+  });
+});
