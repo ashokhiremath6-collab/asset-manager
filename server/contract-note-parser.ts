@@ -1299,6 +1299,59 @@ function normalizeKotakText(text: string): string {
     .split("\n").map(line => line.replace(/[\t\u00a0 ]+/g, " ").trim()).join("\n");
 }
 
+function matchKotakIdentity<T extends Record<string, unknown>>(
+  name: string,
+  candidates: T[],
+): T | undefined {
+  const key = contractSecurityKey(name);
+  const firstToken = key.split(" ")[0];
+  const tiers: Array<(candidate: string) => boolean> = [
+    (candidate) => candidate === key,
+    (candidate) => candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)),
+  ];
+  if (firstToken.length >= 5) {
+    tiers.push((candidate) => candidate.split(" ")[0] === firstToken);
+  }
+  for (const predicate of tiers) {
+    const matches = candidates.filter((row) =>
+      predicate(contractSecurityKey(row.name || row.originalName || row.symbol)));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) return undefined;
+  }
+  return undefined;
+}
+
+const KOTAK_DETAIL_ROW_PATTERN =
+  /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})\s*(\d+)\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/;
+
+function extractKotakDetailBlockIsins(detailText: string): Array<{ name: string; isin: string }> {
+  const entries = new Map<string, Set<string>>();
+  let blockNames = new Set<string>();
+  for (const line of detailText.split("\n")) {
+    const fill = line.match(KOTAK_DETAIL_ROW_PATTERN);
+    if (fill) {
+      blockNames.add(fill[6].trim());
+      continue;
+    }
+    const isinLine = line.match(/^ISIN\s+(IN[EF][A-Z0-9]{9})$/i);
+    if (isinLine) {
+      const isin = isinLine[1].toUpperCase();
+      if (isValidIsin(isin) && blockNames.size === 1) {
+        const [securityName] = Array.from(blockNames);
+        const set = entries.get(securityName) ?? new Set<string>();
+        set.add(isin);
+        entries.set(securityName, set);
+      }
+      blockNames = new Set<string>();
+    }
+  }
+  const result: Array<{ name: string; isin: string }> = [];
+  for (const [name, isins] of entries.entries()) {
+    if (isins.size === 1) result.push({ name, isin: Array.from(isins)[0] });
+  }
+  return result;
+}
+
 export function extractKotakEquitySummary(text: string): Record<string, unknown>[] {
   text = normalizeKotakText(text);
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
@@ -1337,6 +1390,7 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
       },
     };
   });
+  const detailBlockIsins = extractKotakDetailBlockIsins(text.slice(end));
   const summaryStandaloneIsins = Array.from(new Set(
     (summaryBlock.match(/^(IN[EF][A-Z0-9]{9})$/gm) || [])
       .map((value) => value.trim().toUpperCase())
@@ -1347,8 +1401,9 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
       .map((value) => value.trim().toUpperCase())
       .filter(isValidIsin),
   ));
-  // Prefer standalone ISINs printed inside the summary block (same row order as
-  // summary rows). Only fall back to trailing detail-section ISINs for a
+  // Prefer explicit detail-block `ISIN <ISIN>` lines bound to each security's
+  // fills, then standalone ISINs printed inside the summary block (same row
+  // order as summary rows), and only fall back to bare trailing ISINs for a
   // single-security note so execution-order ISINs are never zipped onto an
   // alphabetical multi-security summary.
   const positionalIsins = summaryStandaloneIsins.length === rows.length
@@ -1356,7 +1411,7 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
     : (rows.length === 1 && trailingIsins.length === 1 ? trailingIsins : []);
   return rows.map((row, index) => ({
     ...row,
-    isin: row.isin || positionalIsins[index] || null,
+    isin: row.isin || matchKotakIdentity(row.name, detailBlockIsins)?.isin || positionalIsins[index] || null,
   }));
 }
 
@@ -1371,32 +1426,14 @@ export function extractKotakDetailedTrades(
 ): Record<string, unknown>[] {
   text = normalizeKotakText(text);
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
-  const rowPattern =
-    /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})\s*(\d+)\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/gm;
+  const rowPattern = new RegExp(KOTAK_DETAIL_ROW_PATTERN.source, "gm");
   const identityRows = [
     ...(Array.isArray(parsed.equitySummary) ? parsed.equitySummary : []),
     ...(Array.isArray(parsed.equitySegmentSummary) ? parsed.equitySegmentSummary : []),
     ...(Array.isArray(parsed.summarySecurities) ? parsed.summarySecurities : []),
     ...(Array.isArray(parsed.trades) ? parsed.trades : []),
   ] as Record<string, unknown>[];
-  const identityFor = (name: string) => {
-    const key = contractSecurityKey(name);
-    const firstToken = key.split(" ")[0];
-    const tiers: Array<(candidate: string) => boolean> = [
-      (candidate) => candidate === key,
-      (candidate) => candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)),
-    ];
-    if (firstToken.length >= 5) {
-      tiers.push((candidate) => candidate.split(" ")[0] === firstToken);
-    }
-    for (const predicate of tiers) {
-      const matches = identityRows.filter((row) =>
-        predicate(contractSecurityKey(row.name || row.originalName || row.symbol)));
-      if (matches.length === 1) return matches[0];
-      if (matches.length > 1) return undefined;
-    }
-    return undefined;
-  };
+  const identityFor = (name: string) => matchKotakIdentity(name, identityRows);
 
   const rows: Record<string, unknown>[] = [];
   const seen = new Set<string>();

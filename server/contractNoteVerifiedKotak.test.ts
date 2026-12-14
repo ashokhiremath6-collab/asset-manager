@@ -184,3 +184,34 @@ test("same-group stocks resolve uniquely and summary-block ISINs beat execution-
     "BAJAJ FINSERV LTD.": "INE918I01026",
   });
 });
+
+test("short summary sharing page 1 with Exch Order resolves ISINs from detail blocks", () => {
+  const note = [
+    "KOTAK SECURITIES LTD.",
+    "Contract Note No. : 26885972 Trade Date 07/12/2026",
+    "UCC Code : TEST Branch Code : TEST",
+    "SYNTHETIC TEST CLIENT",
+    "Equity / EGR Segment Summary",
+    "KOTAKMAMC - KO 6,075 1,135.7100 0.0114 1,135.7214 68,99,507.51 6,075 68,99,507.51",
+    "TRIVENI ENGINEE 200 280.2500 0.2800 279.9700 55,994.00 -200 -55,994.00",
+    "Exch Order",
+    "NSE 1200000084094505 15:29:18408297324 15:29:18 KOTAKMAMC - KOTAKLIQ B 6,075 1,135.7100 0.0114 1,135.7214 68,99,507.51",
+    "ISIN INF174KA1LV5",
+    "NSE 1300000010034043 09:30:26601144026 09:30:26 TRIVENI ENGINEERING S 100 280.2500 0.2800 279.9700 -27,997.00",
+    "Page: 1 of 2",
+    "INF174KA1LV5",
+    "INE256C01024",
+    "NSE 1300000010034043 09:30:26601144027 09:30:26 TRIVENI ENGINEERING S 100 280.2500 0.2800 279.9700 -27,997.00",
+    "ISIN INE256C01024",
+  ].join("\n");
+  const result = parseVerifiedKotakText(note)!;
+  assert.ok(result, "short summary note sharing page 1 with Exch Order should verify cleanly");
+  assert.deepEqual(
+    (result.trades as any[]).map(t => [t.originalName, t.isin, t.action, t.quantity]),
+    [
+      ["KOTAKMAMC - KOTAKLIQ", "INF174KA1LV5", "BUY", 6075],
+      ["TRIVENI ENGINEERING", "INE256C01024", "SELL", 100],
+      ["TRIVENI ENGINEERING", "INE256C01024", "SELL", 100],
+    ],
+  );
+});
