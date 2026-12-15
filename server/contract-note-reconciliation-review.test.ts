@@ -125,8 +125,10 @@ test("only newer non-history statements are authoritative application blockers",
     { id: "older", asOfDate: "2026-07-20" },
     { id: "history", asOfDate: "2026-09-15", evidenceKind: "HISTORY_ONLY" },
     { id: "authoritative", asOfDate: "15-Sep-2026", evidenceKind: null },
+    { id: "later-note", asOfDate: "2026-12-14", sourceName: "Reviewed contract note application — 27699285", evidenceKind: null },
   ];
   assert.equal(findNewerAuthoritativeStatement("2026-07-29", snapshots)?.id, "authoritative");
   assert.equal(findNewerAuthoritativeStatement("29-Jul-2026", snapshots)?.id, "authoritative");
   assert.equal(findNewerAuthoritativeStatement("2026-09-16", snapshots), null);
+  assert.equal(findNewerAuthoritativeStatement("2026-12-11", snapshots), null);
 });

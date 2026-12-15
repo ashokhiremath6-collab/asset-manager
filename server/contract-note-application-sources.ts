@@ -87,8 +87,18 @@ export async function additionalApplicationSources(tx: any, args: {
 export async function writeApplicationSnapshot(tx: any, args: {
   portfolioId: string; date: string; sourceName: string; rows: any[];
 }): Promise<string> {
+  // Never move the cumulative snapshot date backward when applying an earlier
+  // contract note on top of a newer contract-note-derived snapshot.
+  const existing = await tx.select({ asOfDate: snapshots.asOfDate })
+    .from(snapshots)
+    .where(and(eq(snapshots.portfolioId, args.portfolioId), sql`${snapshots.evidenceKind} is distinct from 'HISTORY_ONLY'`));
+  const latestExisting = sortSnapshotsByStatementDate(existing)[0];
+  const effectiveDate = latestExisting &&
+    sortSnapshotsByStatementDate([{ asOfDate: latestExisting.asOfDate }, { asOfDate: args.date }])[0]?.asOfDate === latestExisting.asOfDate
+    ? latestExisting.asOfDate
+    : args.date;
   const [snapshot] = await tx.insert(snapshots).values({
-    portfolioId: args.portfolioId, asOfDate: args.date, sourceName: args.sourceName,
+    portfolioId: args.portfolioId, asOfDate: effectiveDate, sourceName: args.sourceName,
     totalValue: args.rows.reduce((total, row) => total + Number(row.currentValue || 0), 0),
   }).returning();
   const values = args.rows.map(({ id, snapshotId: _snapshotId, ...row }) => ({

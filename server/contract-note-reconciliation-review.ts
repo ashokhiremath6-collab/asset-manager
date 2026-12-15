@@ -64,17 +64,24 @@ const quantityMatches = (left: number, right: number) =>
   Number.isFinite(left) && Number.isFinite(right) &&
   Math.abs(left - right) <= Math.max(1e-6, Math.max(Math.abs(left), Math.abs(right)) * 1e-5);
 
-/** A stale contract note must not be applied over a newer statement snapshot. */
+/** A stale contract note must not be applied over a newer statement snapshot.
+ * Incremental snapshots created by applying another contract note are not
+ * full broker statements and must not block applying an earlier note. */
 export function findNewerAuthoritativeStatement<T extends {
   id: string;
   asOfDate: string;
   evidenceKind?: string | null;
+  sourceName?: string | null;
 }>(tradeDate: string, snapshots: T[]): T | null {
   const tradeDateIso = canonicalDate(tradeDate);
   if (!tradeDateIso) return null;
   return snapshots
     .map((snapshot) => ({ snapshot, date: canonicalDate(snapshot.asOfDate) }))
-    .filter(({ snapshot, date }) => snapshot.evidenceKind !== "HISTORY_ONLY" && !!date && date > tradeDateIso)
+    .filter(({ snapshot, date }) =>
+      snapshot.evidenceKind !== "HISTORY_ONLY" &&
+      !/^Reviewed contract note application\b/i.test(String(snapshot.sourceName || "").trim()) &&
+      !!date && date > tradeDateIso,
+    )
     .sort((a, b) => b.date!.localeCompare(a.date!) || b.snapshot.id.localeCompare(a.snapshot.id))[0]?.snapshot || null;
 }
 
