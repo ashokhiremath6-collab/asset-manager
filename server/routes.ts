@@ -10928,14 +10928,21 @@ export async function registerRoutes(
       const categoryId = input.categoryId == null || input.categoryId === "" ? null : String(input.categoryId);
       const newCategoryName = typeof input.newCategoryName === "string"
         ? input.newCategoryName.trim().replace(/\s+/g, " ") : "";
-      const action = normalizeFundTransactionAction(input.action);
+      const rawAction = typeof input.action === "string" ? input.action.trim().toUpperCase().replace(/[\s/-]+/g, "_") : "";
+      const action = (rawAction === "SPLIT" || rawAction === "BONUS" || rawAction === "BONUS_SPLIT")
+        ? "SPLIT"
+        : normalizeFundTransactionAction(input.action);
       const allowedActions = portfolio.type === "MUTUAL_FUND"
         ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"]
-        : ["BUY", "SELL"];
+        : isStockCategoryPortfolio(portfolio.type)
+          ? ["BUY", "SELL", "SPLIT"]
+          : ["BUY", "SELL"];
       if (!action || !allowedActions.includes(action)) {
         rowError(index, portfolio.type === "MUTUAL_FUND"
           ? "action must be Subscription, Redemption, Switch In, Switch Out, or Dividend Received"
-          : "action must be BUY or SELL"); return;
+          : isStockCategoryPortfolio(portfolio.type)
+            ? "action must be BUY, SELL, or SPLIT (Bonus / Split)"
+            : "action must be BUY or SELL"); return;
       }
       if ((categoryId || newCategoryName) && (!isStockCategoryPortfolio(portfolio.type) || action !== "BUY")) {
         rowError(index, "stock subcategory assignment is only supported for BUY in Direct Equity or LRS stock portfolios"); return;
@@ -10944,11 +10951,11 @@ export async function registerRoutes(
         rowError(index, "provide either categoryId or newCategoryName, not both"); return;
       }
       const qty = Number(quantity);
-      const px = price != null && price !== "" ? Number(price) : null;
+      const px = action === "SPLIT" ? null : (price != null && price !== "" ? Number(price) : null);
       const dividendAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : px;
-      const statedAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : null;
+      const statedAmount = action === "SPLIT" ? null : (input.amount != null && input.amount !== "" ? Number(input.amount) : null);
       if (action !== "DIVIDEND" && (!Number.isFinite(qty) || qty <= 0)) { rowError(index, "quantity must be a positive number"); return; }
-      if (action !== "DIVIDEND" && statedAmount != null && (!Number.isFinite(statedAmount) || statedAmount <= 0)) {
+      if (action !== "DIVIDEND" && action !== "SPLIT" && statedAmount != null && (!Number.isFinite(statedAmount) || statedAmount <= 0)) {
         rowError(index, "total amount must be a positive number"); return;
       }
       if (action === "DIVIDEND" && (!Number.isFinite(dividendAmount) || dividendAmount! <= 0)) {
@@ -11156,6 +11163,48 @@ export async function registerRoutes(
         currency: ledgerCurrency, tradeDate: todayIso, notes, entryMode: "HISTORY_ONLY",
         switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
         appliedSnapshotId: snapshot.id, appliedHoldingId: historyHolding.id,
+      };
+    } else if (action === "SPLIT") {
+      const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
+      const existing = row.holdingId
+        ? holdings.find(h => h.id === row.holdingId)
+        : holdings.find(h =>
+            matchesRequestedOwner(h) &&
+            ((requestedName && h.companyName?.toLowerCase() === requestedName) ||
+              (ticker && h.ticker?.toLowerCase() === String(ticker).toLowerCase())));
+      if (!existing) { throw new RowValidationError(index, 404, "Choose an existing stock holding to record bonus/split shares"); }
+      const existingEntityId = existing.entityId || portfolio!.entityId || null;
+      if (entityId && existingEntityId !== entityId) {
+        throw new RowValidationError(index, 400, "Selected holding does not belong to the chosen entity");
+      }
+      const newQty = (existing.quantity || 0) + qty;
+      const newPurchase = existing.purchaseValue ?? 0;
+      const newAvg = newQty > 0 ? newPurchase / newQty : null;
+      // A bonus issue or stock split increases share count at ₹0 cost without
+      // inflating market value; scale stored per-share price proportionally so
+      // snapshot math stays consistent until live quotes reprice it.
+      const newCurrent = existing.currentValue ?? 0;
+      const newMarketPrice = newQty > 0 && newCurrent > 0 ? newCurrent / newQty : existing.marketPrice;
+      await storage.updateHolding(existing.id, {
+        quantity: newQty,
+        purchaseValue: newPurchase,
+        avgCost: newAvg,
+        marketPrice: newMarketPrice,
+        currentValue: newCurrent,
+        gainValue: newCurrent - newPurchase,
+        gainPct: newPurchase > 0 ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
+      }, tx);
+      ledgerRow = {
+        portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
+        entityId: existing.entityId || portfolio!.entityId || null,
+        entityName: await resolveEntityName(existing.entityId || portfolio!.entityId),
+        action: "SPLIT", name: existing.companyName, ticker: existing.ticker || null,
+        isin: existing.isin || null, assetType: ledgerAssetType,
+        quantity: qty, price: null, amount: 0,
+        currency: ledgerCurrency, tradeDate: todayIso,
+        notes: notes || "Bonus / split shares",
+        switchLinkState: "NOT_APPLICABLE",
+        appliedSnapshotId: snapshot.id, appliedHoldingId: existing.id,
       };
     } else if (action === "DIVIDEND") {
       const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
@@ -12405,18 +12454,21 @@ export async function registerRoutes(
         holdingId: row.appliedHoldingId || null,
       };
     }
-    const action = normalizeFundTransactionAction(row.action);
+    const isSplit = row.action === "SPLIT";
+    const action = isSplit ? "SPLIT" : normalizeFundTransactionAction(row.action);
     if (!action) throw new LedgerCorrectionError(400, `Unsupported transaction type '${row.action}'`);
     if (action === "DIVIDEND") return { snapshotId: row.appliedSnapshotId || null, holdingId: row.appliedHoldingId || null };
-    const signed = (action === "BUY" || action === "SWITCH_IN" ? 1 : -1) * multiplier;
+    const signed = (action === "BUY" || action === "SWITCH_IN" || action === "SPLIT" ? 1 : -1) * multiplier;
     const qtyDelta = signed * Number(row.quantity || 0);
     if (!Number.isFinite(qtyDelta) || qtyDelta === 0) throw new LedgerCorrectionError(400, "Units must be a positive number");
     // Undoing an outflow restores the cost that was removed, never its sale
     // NAV. This is essential for a redemption corrected into a switch-out:
     // the resulting holding and cost basis must be exactly unchanged.
-    const unitCost = multiplier === -1 && (action === "SELL" || action === "SWITCH_OUT")
-      ? row.avgCostAtSale ?? row.price ?? 0
-      : row.price ?? row.avgCostAtSale ?? 0;
+    const unitCost = action === "SPLIT"
+      ? 0
+      : multiplier === -1 && (action === "SELL" || action === "SWITCH_OUT")
+        ? row.avgCostAtSale ?? row.price ?? 0
+        : row.price ?? row.avgCostAtSale ?? 0;
 
     if (row.portfolioType === "SHORT_TERM_FUNDS" || row.assetType === "short_term_fund") {
       const lockKey = stfTradeIdentityLockKey({
@@ -12536,14 +12588,16 @@ export async function registerRoutes(
 
   const appendLedgerReversal = async (tx: any, row: any, actorUserId: string, reason: string) => {
     const links = await applyLedgerHoldingEffect(tx, row.tenantId, actorUserId, row, -1);
-    const action = normalizeFundTransactionAction(row.action)!;
+    const isSplit = row.action === "SPLIT";
+    const fundAction = isSplit ? null : normalizeFundTransactionAction(row.action)!;
     return storage.createTradeTransaction({
       ...row, id: undefined, createdAt: undefined, contractNoteImportId: null,
-      action: oppositeFundAction(action),
+      action: isSplit ? "SPLIT" : oppositeFundAction(fundAction!),
+      quantity: isSplit ? -Number(row.quantity || 0) : row.quantity,
       // Period-performance reversals negate their own calculated cash flow.
       // A dividend reversal has the same action as its forward row, so its
       // stored amount must remain positive (unlike a BUY/SELL inverse).
-      amount: action === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
+      amount: isSplit ? 0 : fundAction === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
       realizedGain: row.realizedGain != null ? -row.realizedGain : null,
       reversalOfTransactionId: row.id, reversalReason: reason,
       correctionOfTransactionId: null, correctedByUserId: actorUserId,
@@ -12561,8 +12615,9 @@ export async function registerRoutes(
   const appendReversalEvidenceOnly = async (tx: any, row: any, actorUserId: string, reason: string) =>
     storage.createTradeTransaction({
       ...row, id: undefined, createdAt: undefined, contractNoteImportId: null,
-      action: oppositeFundAction(normalizeFundTransactionAction(row.action)!),
-      amount: row.action === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
+      action: row.action === "SPLIT" ? "SPLIT" : oppositeFundAction(normalizeFundTransactionAction(row.action)!),
+      quantity: row.action === "SPLIT" ? -Number(row.quantity || 0) : row.quantity,
+      amount: row.action === "SPLIT" ? 0 : row.action === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
       realizedGain: row.realizedGain != null ? -row.realizedGain : null,
       reversalOfTransactionId: row.id, reversalReason: reason,
       correctionOfTransactionId: null, correctedByUserId: actorUserId,

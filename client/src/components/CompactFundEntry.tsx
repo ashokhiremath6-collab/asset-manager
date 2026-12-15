@@ -93,10 +93,11 @@ export function CompactFundEntry<T extends FundDraft>({ rows, setRows, portfolio
       {equity && first.creatingCategory && <label className="text-xs font-medium">New subcategory name<Input aria-label="New subcategory name" className="mt-1" value={first.newCategoryName || ""} onChange={e => context({ newCategoryName: e.target.value })} /></label>}
     </div>
     {remote.isError && <p role="alert" className="text-sm text-destructive">Could not load {equity ? "stocks" : "funds"}. Close and retry before saving.</p>}
-    <p className="text-xs text-muted-foreground">{equity ? "Enter shares and price to calculate the trade amount, or choose another value to calculate. Use the actual execution price. Amounts exclude brokerage and taxes and use the portfolio’s currency." : "For purchases, redemptions and switches, enter any two of amount, units and NAV; choose which value to calculate. Dividends require only the cash amount. Amounts use the fund’s currency. Charges are not supported here."}</p>
+    <p className="text-xs text-muted-foreground">{equity ? "Enter shares and price to calculate the trade amount, or choose Bonus / Split to add bonus or split shares at ₹0 cost (total cost basis stays unchanged). Amounts exclude brokerage and taxes and use the portfolio’s currency." : "For purchases, redemptions and switches, enter any two of amount, units and NAV; choose which value to calculate. Dividends require only the cash amount. Amounts use the fund’s currency. Charges are not supported here."}</p>
     <div className="space-y-2">
       {rows.map((row, index) => {
         const isSwitch = row.action.startsWith("SWITCH");
+        const isSplit = row.action === "SPLIT";
         const navKey = portfolios && isSwitch ? "sourceNav" : "price";
         const mode = calculations[row.id] || (equity ? "amount" : "quantity");
         const changeNumber = (key: string, value: string, nextMode = mode) => {
@@ -108,16 +109,27 @@ export function CompactFundEntry<T extends FundDraft>({ rows, setRows, portfolio
         return <section key={row.id} className="rounded-md border p-3" data-testid={`transaction-row-${index + 1}`}>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[125px_140px_1fr_1fr_1fr_1.3fr_32px]">
             <label className="text-xs">Date<Input aria-label={`Date ${index + 1}`} type="date" value={row.tradeDate} onChange={e => patch(row.id, { tradeDate: e.target.value })} /></label>
-            <label className="text-xs">Type<select aria-label={`Type ${index + 1}`} className={selectClass} value={isSwitch ? "SWITCH_OUT" : row.action} onChange={e => patch(row.id, { action: e.target.value, linkExpanded: e.target.value === "SWITCH_OUT", sourceNav: row.price, amount: "", quantity: "", price: "", destinationNav: "", linkedPortfolioId: row.portfolioId || "", linkedHoldingId: "", destinationHoldingId: "" })}><option value="BUY">{equity ? "Buy" : "Purchase / SIP"}</option><option value="SELL">{equity ? "Sell" : "Redemption"}</option>{!equity && <><option value="DIVIDEND">Dividend received</option><option value="SWITCH_OUT">Switch</option></>}</select></label>
-            <label className="text-xs">Amount<Input aria-label={`Amount ${index + 1}`} type="number" min="0" step="any" readOnly={row.action !== "DIVIDEND" && mode === "amount"} value={row.amount} onChange={e => row.action === "DIVIDEND" ? patch(row.id, { amount: e.target.value }) : changeNumber("amount", e.target.value)} /></label>
-            {row.action !== "DIVIDEND" ? <>
-              <label className="text-xs">{equity ? "Shares" : "Units"}<Input aria-label={`${equity ? "Shares" : "Units"} ${index + 1}`} type="number" min="0" step="any" readOnly={mode === "quantity"} value={row.quantity} onChange={e => changeNumber("quantity", e.target.value)} /></label>
-              <label className="text-xs">{equity ? "Price" : "NAV"}<Input aria-label={`${equity ? "Price" : "NAV"} ${index + 1}`} type="number" min="0" step="any" readOnly={mode === "nav"} value={row[navKey] || ""} onChange={e => changeNumber(navKey, e.target.value)} /></label>
-            </> : <div className="hidden lg:col-span-2 lg:block" />}
-            <label className="text-xs">Notes<Input aria-label={`Notes ${index + 1}`} placeholder="Optional note" value={row.notes} onChange={e => patch(row.id, { notes: e.target.value })} /></label>
+            <label className="text-xs">Type<select aria-label={`Type ${index + 1}`} className={selectClass} value={isSwitch ? "SWITCH_OUT" : row.action} onChange={e => patch(row.id, { action: e.target.value, linkExpanded: e.target.value === "SWITCH_OUT", sourceNav: row.price, amount: "", quantity: "", price: "", destinationNav: "", linkedPortfolioId: row.portfolioId || "", linkedHoldingId: "", destinationHoldingId: "" })}><option value="BUY">{equity ? "Buy" : "Purchase / SIP"}</option><option value="SELL">{equity ? "Sell" : "Redemption"}</option>{equity && <option value="SPLIT">Bonus / Split</option>}{!equity && <><option value="DIVIDEND">Dividend received</option><option value="SWITCH_OUT">Switch</option></>}</select></label>
+            {isSplit ? (
+              <>
+                <label className="text-xs">Amount<Input aria-label={`Amount ${index + 1}`} readOnly value="0 (non-cash)" className="bg-muted/40 text-muted-foreground" /></label>
+                <label className="text-xs">Bonus / split shares<Input aria-label={`Shares ${index + 1}`} type="number" min="0" step="any" placeholder="e.g. 125" value={row.quantity} onChange={e => patch(row.id, { quantity: e.target.value })} /></label>
+                <label className="text-xs">Cost per share<Input aria-label={`Price ${index + 1}`} readOnly value="0" className="bg-muted/40 text-muted-foreground" /></label>
+              </>
+            ) : (
+              <>
+                <label className="text-xs">Amount<Input aria-label={`Amount ${index + 1}`} type="number" min="0" step="any" readOnly={row.action !== "DIVIDEND" && mode === "amount"} value={row.amount} onChange={e => row.action === "DIVIDEND" ? patch(row.id, { amount: e.target.value }) : changeNumber("amount", e.target.value)} /></label>
+                {row.action !== "DIVIDEND" ? <>
+                  <label className="text-xs">{equity ? "Shares" : "Units"}<Input aria-label={`${equity ? "Shares" : "Units"} ${index + 1}`} type="number" min="0" step="any" readOnly={mode === "quantity"} value={row.quantity} onChange={e => changeNumber("quantity", e.target.value)} /></label>
+                  <label className="text-xs">{equity ? "Price" : "NAV"}<Input aria-label={`${equity ? "Price" : "NAV"} ${index + 1}`} type="number" min="0" step="any" readOnly={mode === "nav"} value={row[navKey] || ""} onChange={e => changeNumber(navKey, e.target.value)} /></label>
+                </> : <div className="hidden lg:col-span-2 lg:block" />}
+              </>
+            )}
+            <label className="text-xs">Notes<Input aria-label={`Notes ${index + 1}`} placeholder={isSplit ? "e.g. 1:1 bonus issue" : "Optional note"} value={row.notes} onChange={e => patch(row.id, { notes: e.target.value })} /></label>
             <div className="self-end"><ActionsMenu triggerLabel={`Row ${index + 1} actions`} items={[{ label: "Remove row", destructive: true, disabled: rows.length === 1 || disabled, onSelect: () => setRows(current => current.filter(r => r.id !== row.id)) }]} /></div>
           </div>
-          {row.action !== "DIVIDEND" && <label className="my-2 flex items-center gap-2 text-xs text-muted-foreground">Calculate<select aria-label={`Calculate ${index + 1}`} className="rounded border bg-background p-1" value={mode} onChange={e => { setCalculations(c => ({ ...c, [row.id]: e.target.value })); changeNumber("amount", row.amount, e.target.value); }}><option value="quantity">{equity ? "Shares = amount ÷ price" : "Units = amount ÷ NAV"}</option><option value="amount">{equity ? "Amount = shares × price" : "Amount = units × NAV"}</option><option value="nav">{equity ? "Price = amount ÷ shares" : "NAV = amount ÷ units"}</option></select></label>}
+          {row.action !== "DIVIDEND" && !isSplit && <label className="my-2 flex items-center gap-2 text-xs text-muted-foreground">Calculate<select aria-label={`Calculate ${index + 1}`} className="rounded border bg-background p-1" value={mode} onChange={e => { setCalculations(c => ({ ...c, [row.id]: e.target.value })); changeNumber("amount", row.amount, e.target.value); }}><option value="quantity">{equity ? "Shares = amount ÷ price" : "Units = amount ÷ NAV"}</option><option value="amount">{equity ? "Amount = shares × price" : "Amount = units × NAV"}</option><option value="nav">{equity ? "Price = amount ÷ shares" : "NAV = amount ÷ units"}</option></select></label>}
+          {isSplit && <p className="mt-2 text-xs text-muted-foreground">Adds shares at ₹0 cost. Total purchase cost stays unchanged and average cost per share adjusts automatically.</p>}
           {isSwitch && <SwitchDestination row={row} portfolios={portfolios} holdings={holdings} ownerName={ownerName} patch={p => patch(row.id, p)} />}
           {!!errors[index]?.length && <ul role="alert" className="mt-2 text-xs text-destructive">{errors[index].map(e => <li key={e}>{e}</li>)}</ul>}
         </section>;

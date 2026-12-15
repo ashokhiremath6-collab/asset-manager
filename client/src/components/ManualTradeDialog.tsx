@@ -17,7 +17,7 @@ import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 import { CompactFundEntry } from "@/components/CompactFundEntry";
 
-type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
+type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND" | "SPLIT";
 type PortfolioOption = { id: string; name: string; type?: string };
 
 type Draft = {
@@ -172,6 +172,7 @@ function validateDraft(draft: Draft, today: string): string[] {
     errors.push(!date ? "Enter a valid date as DD-MM-YY." : "Trade date cannot be in the future.");
   }
   if (draft.action === "SELL" && !draft.holdingId) errors.push("Choose a holding to sell.");
+  if (draft.action === "SPLIT" && !draft.holdingId) errors.push("Choose the existing stock receiving bonus/split shares.");
   if (draft.action === "BUY" && !draft.holdingId && !draft.name.trim()) errors.push("Enter a name or choose an existing holding.");
   if (draft.action === "BUY" && !draft.holdingId && draft.price.trim() === "") errors.push("Price is required for a new holding.");
   if (draft.action === "BUY" && (draft.categoryId || draft.newCategoryName.trim()) && !draft.holdingId && !draft.ticker.trim()) {
@@ -529,7 +530,7 @@ export function ManualTradeDialog({
   const errors = drafts.map((draft) => [
     ...validateDraft(draft, todayIst),
     ...(compact && !draft.tradeDate ? ["Enter a transaction date."] : []),
-    ...(isDirectEquity && !(Number(draft.price) > 0) ? ["Enter a positive execution price."] : []),
+    ...(isDirectEquity && draft.action !== "SPLIT" && !(Number(draft.price) > 0) ? ["Enter a positive execution price."] : []),
     ...(isMutualFund && draft.action !== "DIVIDEND" && !(Number(draft.action.startsWith("SWITCH") ? draft.sourceNav : draft.price) > 0) ? ["Enter a positive NAV or calculate it from amount and units."] : []),
   ]);
   const reset = () => {
@@ -550,7 +551,7 @@ export function ManualTradeDialog({
            amount: draft.amount.trim() === "" ? undefined : Number(draft.amount),
            notes: draft.notes.trim() || undefined,
         };
-         if (draft.action === "BUY" || draft.action === "SELL" || draft.action === "DIVIDEND") {
+         if (draft.action === "BUY" || draft.action === "SELL" || draft.action === "DIVIDEND" || draft.action === "SPLIT") {
           transactions.push({
             portfolioId: draft.portfolioId,
             action: draft.action,
@@ -560,6 +561,7 @@ export function ManualTradeDialog({
             categoryId: draft.categoryId || undefined,
             newCategoryName: draft.newCategoryName.trim() || undefined,
             ...common,
+            ...(draft.action === "SPLIT" ? { price: null, amount: 0 } : {}),
           });
          } else if (!draft.linkExpanded) {
            transactions.push({
