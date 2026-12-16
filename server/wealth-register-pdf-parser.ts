@@ -1,6 +1,7 @@
 import { PDFParse } from "pdf-parse";
 import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL, OPENAI_FAST_MODEL } from "./ai-models";
 import type {
   WealthGroup,
   WealthHolding,
@@ -662,12 +663,12 @@ export async function extractDbsStatementJson(
   const holdingsPromise = boundedCompletionJson(
     dependencies.complete, clock, deadline, PROMPT,
     `Detected report kind: dbs-investment-statement\n\n${extractionText}`,
-    "gpt-5", 16_384,
+    OPENAI_DEFAULT_MODEL, 16_384,
   );
   const transactionsPromise = transactionalDetails
     ? boundedCompletionJson(
       dependencies.complete, clock, deadline, DBS_TRANSACTION_PROMPT,
-      transactionalDetails, "gpt-5-mini", 8_192,
+      transactionalDetails, OPENAI_FAST_MODEL, 8_192,
     )
     : Promise.resolve(null);
   const [holdingsJson, transactionJson] = await Promise.all([holdingsPromise, transactionsPromise]);
@@ -681,7 +682,7 @@ export async function extractDbsStatementJson(
   if (!dbsExtractedCashBalancesMatch(transactionalDetails, transactions)) {
     const fallback = await boundedCompletionJson(
       dependencies.complete, clock, deadline, DBS_TRANSACTION_PROMPT,
-      transactionalDetails, "gpt-5", 12_288,
+      transactionalDetails, OPENAI_DEFAULT_MODEL, 12_288,
     );
     if (fallback && Array.isArray(fallback.transactions) &&
         dbsExtractedCashBalancesMatch(transactionalDetails, fallback.transactions)) {
@@ -1114,7 +1115,7 @@ export async function tryParseWealthRegisterPdf(
     : await boundedCompletionJson(
       complete, clock, deadline, PROMPT,
       `Detected report kind: ${reportKind}\n\n${extractionText}`,
-      "gpt-5", 16_384,
+      OPENAI_DEFAULT_MODEL, 16_384,
     );
   if (!holdingsJson && reportKind === "dbs-investment-statement") {
     if (!options.allowDbsAiReviewFallback) throw new DbsLayoutUnrecognizedError();

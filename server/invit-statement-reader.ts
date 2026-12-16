@@ -1,6 +1,7 @@
 import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { runStatementReadWithDeadline } from "./statement-reading-deadline";
 import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import { z } from "zod";
@@ -53,7 +54,7 @@ export async function readInvitStatement(data: Buffer, mime: string, fileName: s
     const content: any[] = [{ type: "text", text: `${prompt}\nSOURCE TYPE: ${sourceKind}\n${text.slice(0, 70000)}` },
       ...images.map(url => ({ type: "image_url", image_url: { url, detail: "high" } }))];
     const answer = await openai.chat.completions.create({
-      model: "gpt-5", messages: [{ role: "user", content }], response_format: { type: "json_object" },
+      model: OPENAI_DEFAULT_MODEL, messages: [{ role: "user", content }], response_format: { type: "json_object" },
     }, budget.requestOptions());
     budget.check();
     const raw = JSON.parse(answer.choices[0]?.message?.content || "{}");

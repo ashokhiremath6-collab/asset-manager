@@ -3,6 +3,7 @@ import { PDFParse } from "pdf-parse";
 import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
 import { diagnostic } from "./diagnostic-log";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
@@ -1160,7 +1161,7 @@ async function callLlm(content: string, isVision: boolean, budget: StatementRead
       image_url: { url, detail: "high" as const },
     }));
     const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+      model: OPENAI_DEFAULT_MODEL,
       messages: [
         { role: "system", content: PROMPT },
         {
@@ -1171,7 +1172,7 @@ async function callLlm(content: string, isVision: boolean, budget: StatementRead
           ],
         },
       ],
-      max_tokens: 8192,
+      max_completion_tokens: 8192,
     }, budget.requestOptions());
     budget.check();
     const choice = response.choices[0];
@@ -1182,12 +1183,12 @@ async function callLlm(content: string, isVision: boolean, budget: StatementRead
   }
 
   const response = await openai.chat.completions.create({
-    model: "gpt-4o",
+    model: OPENAI_DEFAULT_MODEL,
     messages: [
       { role: "system", content: PROMPT },
       { role: "user", content: "Document content:\n\n" + content },
     ],
-    max_tokens: 8192,
+    max_completion_tokens: 8192,
   }, budget.requestOptions());
   budget.check();
   const choice = response.choices[0];

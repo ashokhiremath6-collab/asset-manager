@@ -1,4 +1,5 @@
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { spawnSync } from "child_process";
 import { writeFileSync, readFileSync, unlinkSync, readdirSync } from "fs";
 import { join } from "path";
@@ -163,7 +164,7 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
   let responseText = "";
   try {
     const response = await openai.chat.completions.create({
-      model: "gpt-5",
+      model: OPENAI_DEFAULT_MODEL,
       messages: [
         {
           role: "user",
@@ -431,7 +432,7 @@ async function parsePmsStatementWithinDeadline(
       content.push({ type: "image_url", image_url: { url: `data:${mediaType};base64,${images[page - 1].toString("base64")}`, detail: "high" } });
     }
     return readPmsExtractionJson(await openai.chat.completions.create({
-      model: "gpt-5", messages: [{ role: "user", content }],
+      model: OPENAI_DEFAULT_MODEL, messages: [{ role: "user", content }],
       max_completion_tokens: 16000, reasoning_effort: "low", response_format: { type: "json_object" },
     }, requestOptions(signal)));
   });
@@ -440,7 +441,7 @@ async function parsePmsStatementWithinDeadline(
       const base64Image = buffer.toString("base64");
       const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
       const response = await openai.chat.completions.create({
-        model: "gpt-5",
+        model: OPENAI_DEFAULT_MODEL,
         messages: [
           {
             role: "user",
@@ -549,7 +550,7 @@ async function parsePmsStatementWithinDeadline(
       let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary || (recognizedUnifiAppraisal && parsed) ? parsed : null;
       if (text.trim() && !textParsed) {
         const resp = await openai.chat.completions.create({
-          model: "gpt-5",
+          model: OPENAI_DEFAULT_MODEL,
           messages: [
             { role: "system", content: alternative ? "Extract alternative fund valuation evidence for user review. Return strict JSON only." : "You extract PMS account-level figures from statements. Return strict JSON only." },
             { role: "user", content: `${statementPrompt}\n\nSTATEMENT TEXT:\n${text}` },
@@ -588,7 +589,7 @@ async function parsePmsStatementWithinDeadline(
               });
             }
             const vResp = await openai.chat.completions.create({
-              model: "gpt-5",
+              model: OPENAI_DEFAULT_MODEL,
               messages: [{ role: "user", content: visionContent }],
               max_completion_tokens: 24000,
               reasoning_effort: "low",
@@ -821,7 +822,7 @@ export async function parseIiflStatement(
       const base64Image = buffer.toString("base64");
       const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
       const response = await openai.chat.completions.create({
-        model: "gpt-5",
+        model: OPENAI_DEFAULT_MODEL,
         messages: [
           {
             role: "user",
@@ -856,7 +857,7 @@ export async function parseIiflStatement(
       if (knownReport) return knownReport;
       text = text.slice(0, 24000);
       const response = await openai.chat.completions.create({
-        model: "gpt-5",
+        model: OPENAI_DEFAULT_MODEL,
         messages: [
           { role: "system", content: "You extract IIFL / 360 ONE equity holdings from account statements. Return strict JSON only." },
           { role: "user", content: `${IIFL_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },

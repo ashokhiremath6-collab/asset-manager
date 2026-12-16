@@ -2,6 +2,7 @@ import { PDFParse } from "pdf-parse";
 import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-guidance";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 
 const STANDARD_HEADERS = [
@@ -487,7 +488,7 @@ async function parseWithAI(rawText: string, budget: StatementReadBudget): Promis
   const truncated = textToSend.length > 60000 ? textToSend.slice(0, 60000) : textToSend;
 
   const response = await openai.chat.completions.create({
-    model: "gpt-5",
+    model: OPENAI_DEFAULT_MODEL,
     messages: [
       { role: "system", content: AI_PDF_PROMPT },
       { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },

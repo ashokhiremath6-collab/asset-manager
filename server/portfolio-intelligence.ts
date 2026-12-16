@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "../shared/period-report";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
 import { buildPeriodPerformanceReport, type PeriodPerformanceOptions, type PeriodPerformanceReport } from "./period-performance";
@@ -44,7 +45,7 @@ export function validateIntelligenceIntent(raw: unknown, today: string): Intelli
 export async function interpretPortfolioQuestion(question: string, today: string) {
   const { openai } = await import("./replit_integrations/image/client");
   const response = await openai.chat.completions.create({
-    model: "gpt-5", response_format: { type: "json_schema", json_schema: {
+    model: OPENAI_DEFAULT_MODEL, response_format: { type: "json_schema", json_schema: {
       name: "portfolio_query", strict: true, schema: {
         type: "object", additionalProperties: false,
         required: ["action", "target", "assetClass", "equityFundsOnly", "months", "startDate", "endDate", "count", "direction"],

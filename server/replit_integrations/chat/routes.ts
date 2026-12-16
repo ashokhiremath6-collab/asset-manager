@@ -2,6 +2,7 @@ import type { Express, Request as ExpressRequest, Response } from "express";
 type Request = ExpressRequest<{ id: string }>;
 import OpenAI from "openai";
 import { chatStorage } from "./storage";
+import { OPENAI_DEFAULT_MODEL } from "../../ai-models";
 
 const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
@@ -83,7 +84,7 @@ export function registerChatRoutes(app: Express): void {
 
       // Stream response from OpenAI
       const stream = await openai.chat.completions.create({
-        model: "gpt-5.1",
+        model: OPENAI_DEFAULT_MODEL,
         messages: chatMessages,
         stream: true,
         max_completion_tokens: 2048,

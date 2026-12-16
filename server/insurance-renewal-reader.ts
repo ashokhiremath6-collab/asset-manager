@@ -3,6 +3,7 @@ import { STATEMENT_RECOGNITION_GUIDANCE } from "@shared/statement-recognition-gu
 import { z } from "zod";
 import type OpenAI from "openai";
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { runStatementReadWithDeadline } from "./statement-reading-deadline";
 
 const text = z.string().trim().min(1).max(1500).nullable();
@@ -108,9 +109,8 @@ async function readRenewalDocument(buffer: Buffer, mimeType: string): Promise<In
     }
     budget.check();
     const response = await openai.chat.completions.create({
-      model: "gpt-4o",
-      temperature: 0,
-      max_tokens: 2200,
+      model: OPENAI_DEFAULT_MODEL,
+      max_completion_tokens: 2200,
       response_format: { type: "json_object" },
       messages: [{ role: "system", content: prompt }, { role: "user", content }],
     }, budget.requestOptions());

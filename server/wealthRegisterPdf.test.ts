@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { OPENAI_DEFAULT_MODEL, OPENAI_FAST_MODEL } from "./ai-models";
 import {
   applyDbsStatementReportingTotals,
   DBS_PDF_PROCESSING_LIMIT_CODE,
@@ -351,15 +352,15 @@ test("DBS orchestration makes one parallel holdings and mini transaction request
     deadline: 106_000,
     complete: async (request, options) => {
       calls.push({ model: request.model, timeout: options.timeout });
-      return request.model === "gpt-5-mini"
+      return request.model === OPENAI_FAST_MODEL
         ? completion({ transactions: [cashTransaction] })
         : completion({ reportTitle: "DBS Investment Statement", groups: [] });
     },
   });
   assert.ok(result);
   assert.deepEqual(calls, [
-    { model: "gpt-5", timeout: 105_000 },
-    { model: "gpt-5-mini", timeout: 105_000 },
+    { model: OPENAI_DEFAULT_MODEL, timeout: 105_000 },
+    { model: OPENAI_FAST_MODEL, timeout: 105_000 },
   ]);
   assert.deepEqual(result.transactions, [cashTransaction]);
 });
@@ -376,7 +377,7 @@ test("DBS transaction fallback uses only the shared deadline's remaining budget"
         tokens: request.max_completion_tokens,
         timeout: options.timeout,
       });
-      if (request.model === "gpt-5-mini") {
+      if (request.model === OPENAI_FAST_MODEL) {
         now = 41_000;
         return completion({ transactions: [{ ...cashTransaction, credit: 10 }] });
       }
@@ -387,7 +388,7 @@ test("DBS transaction fallback uses only the shared deadline's remaining budget"
   });
   assert.ok(result);
   assert.equal(calls.length, 3);
-  assert.deepEqual(calls[2], { model: "gpt-5", tokens: 12_288, timeout: 65_000 });
+  assert.deepEqual(calls[2], { model: OPENAI_DEFAULT_MODEL, tokens: 12_288, timeout: 65_000 });
 });
 
 test("DBS orchestration stops at an exhausted deadline without a duplicate request", async () => {
@@ -399,7 +400,7 @@ test("DBS orchestration stops at an exhausted deadline without a duplicate reque
       deadline: 106_000,
       complete: async (request) => {
         calls++;
-        if (request.model === "gpt-5-mini") {
+        if (request.model === OPENAI_FAST_MODEL) {
           now = 106_000;
           return completion({ transactions: [{ ...cashTransaction, credit: 10 }] });
         }

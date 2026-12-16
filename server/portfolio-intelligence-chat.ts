@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { z } from "zod";
 import { diagnostic, startDiagnostic } from "./diagnostic-log";
 import { APIConnectionError, APIConnectionTimeoutError } from "openai";
@@ -219,7 +220,7 @@ export async function runPortfolioConversation(options: {
   const complete: Complete = dependencies.complete || (async (history, tools) => {
     const { openai } = await import("./replit_integrations/image/client");
     const response = await openai.chat.completions.create({
-      model: "gpt-5", messages: history,
+      model: OPENAI_DEFAULT_MODEL, messages: history,
       ...(tools.length ? { tools, tool_choice: "auto" as const, parallel_tool_calls: false } : {}),
       max_completion_tokens: tools.length ? 3500 : 6000, reasoning_effort: "low",
     }, { timeout: Math.max(1, Math.min(35000, deadline - now())), maxRetries: 0 });

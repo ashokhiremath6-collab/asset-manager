@@ -1,4 +1,5 @@
 import { openai } from "./replit_integrations/image/client";
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
 import { spawnSync } from "child_process";
 import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -122,7 +123,7 @@ function pdfPages(buffer: Buffer): Buffer[] {
 
 async function askText(text: string, budget: StatementReadBudget): Promise<any> {
   const result = await openai.chat.completions.create({
-    model: "gpt-5",
+    model: OPENAI_DEFAULT_MODEL,
     messages: [{ role: "system", content: "Return strict JSON only." }, { role: "user", content: `${PROMPT}\n\nSTATEMENT TEXT:\n${bankStatementTextWindow(text)}` }],
     response_format: { type: "json_object" },
   }, budget.requestOptions());
@@ -133,7 +134,7 @@ async function askText(text: string, budget: StatementReadBudget): Promise<any> 
 async function askVision(images: Buffer[], budget: StatementReadBudget, mimeType = "image/png"): Promise<any> {
   const content: any[] = [{ type: "text", text: PROMPT }];
   for (const image of images) content.push({ type: "image_url", image_url: { url: `data:${mimeType};base64,${image.toString("base64")}`, detail: "high" } });
-  const result = await openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content }], max_completion_tokens: 1024 }, budget.requestOptions());
+  const result = await openai.chat.completions.create({ model: OPENAI_DEFAULT_MODEL, messages: [{ role: "user", content }], max_completion_tokens: 1024 }, budget.requestOptions());
   budget.check();
   const match = (result.choices[0]?.message?.content || "").match(/\{[\s\S]*\}/);
   return match ? JSON.parse(match[0]) : {};

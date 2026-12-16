@@ -1,6 +1,8 @@
-// GPT-5's completion budget includes reasoning as well as the visible analysis.
+import { OPENAI_DEFAULT_MODEL } from "./ai-models";
+
+// Completion budget includes reasoning as well as the visible analysis.
 export const INSIGHT_COMPLETION_OPTIONS = {
-  model: "gpt-5",
+  model: OPENAI_DEFAULT_MODEL,
   reasoning_effort: "minimal",
   max_completion_tokens: 8192,
 } as const;
